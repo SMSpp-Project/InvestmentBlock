@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the one of `smspp_install_rpath()`, with no test on the system or on the
   compiler [see `SMSppModule.cmake` of SMS++]; CMake 3.24 or later is needed
 
+### Fixed
+
+- `InvestmentFunction::put_State( State && )` moves the global pool out of
+  the `InvestmentFunctionState` it is given, rather than copying it out of a
+  copy that MSVC made of the `dynamic_cast` to an rvalue reference
+
 ## [0.5.0] - 2026-11-16
 
 ### Changed
