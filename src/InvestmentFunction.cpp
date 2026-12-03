@@ -804,7 +804,14 @@ void InvestmentFunction::remove_variables( Range range , ModParam issueMod ) {
  if( range.second <= range.first )
   return;
 
- Vec_p_Var vars( v_x.begin() + range.first , v_x.begin() + range.second );
+ // the removed Variable are kept only for the Modification, if anyone
+ // is there to receive it
+ const bool issue = f_Observer &&
+                    f_Observer->issue_mod( issueMod , Function::eModFVars );
+ Vec_p_Var vars;
+ if( issue )
+  vars.assign( v_x.begin() + range.first , v_x.begin() + range.second );
+
  Subset removed;
  removed.reserve( range.second - range.first );
  for( Index i = range.first ; i < range.second ; ++i )
@@ -814,7 +821,7 @@ void InvestmentFunction::remove_variables( Range range , ModParam issueMod ) {
 
  // Now issue the Modification.
  // An InvestmentFunction is strongly quasi-additive.
- if( f_Observer && f_Observer->issue_mod( issueMod , Function::eModFVars ) )
+ if( issue )
   f_Observer->add_Modification( std::make_shared< C05FunctionModVarsRngd >
                                 ( this , std::move( vars ) , range , 0 ,
                                   Observer::par2concern( issueMod ) ) ,
