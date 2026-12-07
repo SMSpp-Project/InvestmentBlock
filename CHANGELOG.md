@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `test/makefile`, which builds `InvestmentBlock_unit_test` with
+  `UCBlock` and `MILPSolver`, as the CMake build does when they are there
+
 - the data (version 2026-12-02) hold the first scenario of the PyPSA-Eur
   network of the stochastic batteries of tests
   (`smspp_network_small_fewsectors__snap24.nc`) and its scenario trees with

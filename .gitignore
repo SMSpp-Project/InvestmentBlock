@@ -3,6 +3,7 @@
 # ============================================================
 
 # --- Project-specific ---------------------------------------
+test/InvestmentBlock_unit_test
 data/nc4
 data/nc4*.tgz
 data/.extracted*
