@@ -1309,9 +1309,32 @@ static void test_remove_variables( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a Solver stopped at the value 2100 with the lower bound it is given, which
+/// leaves the dual values that it finds in the Block
+
+class StoppedSolver : public CDASolver
+{
+ public:
+ double lb;
+ int compute( bool changedvars = true ) override { return( kOK ); }
+ void get_var_solution( Configuration * solc = nullptr ) override { }
+ void get_dual_solution( Configuration * solc = nullptr ) override { }
+ OFValue get_var_value( void ) override { return( 2100 ); }
+ OFValue get_lb( void ) override { return( lb ); }
+
+ private:
+ const std::string & private_name( void ) const override {
+  static const std::string name = "StoppedSolver";
+  return( name );
+  }
+ };
+
 /// the weight of the Objective of the inner Block, changed after a
 /// compute(), weights the next one: at 1 copy of thermal_bus() the value
-/// 2200 and the linearization -300 become 4400 and -600 with the weight 2
+/// 2200 and the linearization -300 become 4400 and -600 with the weight 2,
+/// and an inner Solver with the lower bound 2000 below its value 2100 gives
+/// 4200 as the lower estimate and as the value of the linearization, which
+/// are 4400 with no lower bound
 
 static void test_weight_changed( void )
 {
@@ -1327,6 +1350,21 @@ static void test_weight_changed( void )
  check( close( v , 4400 ) && close( g , -600 ) , "weight changed to 2: "
 	"value " + std::to_string( v ) + " and linearization " +
 	std::to_string( g ) + " instead of 4400 and -600" );
+
+ StoppedSolver solver;
+ f->get_nested_Block( 0 )->register_Solver( &solver , true );
+ for( const double lb : { 2000.0 , -Inf< double >() } ) {
+  solver.lb = lb;
+  v = value( f , 1 , g );
+  const double lower = lb == 2000 ? 4200 : 4400;
+  check( close( v , 4400 ) && close( f->get_upper_estimate() , 4400 ) &&
+	   close( f->get_lower_estimate() , lower ) &&
+	   close( f->get_linearization_constant() + g , lower ) ,
+	 "the lower bound " + std::to_string( lb ) + ": lower estimate " +
+	   std::to_string( f->get_lower_estimate() ) + " and linearization " +
+	   std::to_string( f->get_linearization_constant() + g ) );
+  }
+ f->get_nested_Block( 0 )->unregister_Solver( &solver );
  delete ib;
  }
 

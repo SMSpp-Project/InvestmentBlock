@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `InvestmentFunction::get_lower_estimate()` and the constant of the diagonal
+  linearization come out of the lower bound of the Solver of the inner
+  `Block`, if finite, as in `BendersBFunction`, rather than out of the value
+  of its solution (for a maximization, `get_upper_estimate()` and the upper
+  bound): with a Solver that had stopped with the two apart the linearization
+  could overestimate the function. This changes the layout of the class
+
 - the feasibility cut of `InvestmentFunction` counts the bounds that a
   `ColVariable` of the inner `Block` has out of its type or of being fixed,
   as the 1 of a relaxed binary one, which are no `Constraint`: without them

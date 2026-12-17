@@ -1085,7 +1085,7 @@ int InvestmentFunction::compute( bool changedvars ) {
  if( ! constraints_are_satisfied() ) {  // the linear constraints are
                                        // not satisfied
   f_has_value = true;
-  f_value = worst_value();
+  f_value = f_bound = worst_value();
   output_function_value();
   // what a call with nothing changed returns
   f_solver_status = kOK;
@@ -1219,7 +1219,7 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
  // the opposite of the worst one, whether or not the Solver also has a
  // solution, and there is no linearization of an unbounded value to read
  if( f_solver_status == Solver::kUnbounded ) {
-  f_value = - worst_value();
+  f_value = f_bound = -worst_value();
   f_has_value = true;
   output_function_value();
   return( f_solver_status );
@@ -1254,6 +1254,11 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
  }
 
  f_value = solver->get_var_value();
+ f_bound = ( get_inner_block_objective_sense() == Objective::eMin )
+	     ? solver->get_lb()
+	     : solver->get_ub();
+ if( std::abs( f_bound ) >= Inf< FunctionValue >() )  // there is none
+  f_bound = f_value;
 
  // Compute the linearization if required
 
@@ -1297,7 +1302,10 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
  // Consider the linear term of the objective (investment/transition cost;
  // baseline-aware, see add_linear_term())
 
- add_linear_term( f_value , v_linearization );
+ FunctionValue linear_term = 0;
+ add_linear_term( linear_term , v_linearization );
+ f_value += linear_term;
+ f_bound += linear_term;
 
  solver->set_id( solver_id );
 
@@ -1592,8 +1600,8 @@ InvestmentFunction::get_linearization_constant( Index name ) {
   // Diagonal linearization, or vertical one out of the infeasibility
   // certificate. F is affine in the design and the cut is F <= 0, so the
   // constant of the latter follows from the value of F exactly as that of
-  // the former follows from the value of the Function
-  auto alpha = f_diagonal_linearization_required ? f_value : f_farkas_value;
+  // the former follows from the bound on the value of the Function
+  auto alpha = f_diagonal_linearization_required ? f_bound : f_farkas_value;
   for( Index i = 0 ; i < v_linearization.size() ; ++i )
    alpha -= v_linearization[ i ] * get_var_value( i );
 

@@ -1636,18 +1636,30 @@ class InvestmentFunction : public C05Function , public Block {
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// returns a lower estimate of the InvestmentFunction
- /** This method simply returns get_value(). */
+ /** If the Objective of the inner Block is a minimization one, this is
+  * get_value() with the lower bound of the Solver of the inner Block [see
+  * Solver::get_lb()] in place of the value of its solution, which is above
+  * it when the Solver has stopped before optimality; get_value() if the
+  * Solver has no finite lower bound, or the Objective is a maximization
+  * one. */
 
  FunctionValue get_lower_estimate( void ) override {
-  return( get_value() );
- }
+  return( f_has_value &&
+	       ( get_inner_block_objective_sense() == Objective::eMin )
+	     ? f_bound
+	     : get_value() );
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// returns an upper estimate of the InvestmentFunction
- /** This method simply returns get_value(). */
+ /** As get_lower_estimate(), with the upper bound of the Solver of the inner
+  * Block and the two senses of its Objective exchanged. */
 
  FunctionValue get_upper_estimate( void ) override {
-  return( get_value() );
+  return( f_has_value &&
+	       ( get_inner_block_objective_sense() == Objective::eMax )
+	     ? f_bound
+	     : get_value() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1969,6 +1981,13 @@ class InvestmentFunction : public C05Function , public Block {
 
  FunctionValue f_value;
  ///< the value of this InvestmentFunction after compute() is called
+
+ FunctionValue f_bound;
+ ///< f_value with the bound of the inner Solver in place of its value
+ /**< The estimate of the value on the side opposite to that of the
+  * solutions, i.e., the lower one for a minimization: out of it comes the
+  * constant of the diagonal linearization. It is f_value if the Solver has
+  * no finite bound. */
 
  std::vector< Index > v_asset_indices;
  ///< indices of the assets that are subject to investment
@@ -2737,19 +2756,20 @@ class InvestmentFunction : public C05Function , public Block {
  /** The weight is that of the Objective of the inner Block [see
   * Block::get_objective_weight()], which the Solver registered on the inner
   * Block does not apply. Applied at the end of each compute() path, where
-  * f_value and
+  * f_value, f_bound and
   * v_linearization (the diagonal value/subgradient) are finalized. The
   * vertical (feasibility) linearization built from v_A is weight-invariant
   * (the domain { x : l <= A x <= u } does not change under a positive scale)
-  * and is deliberately NOT touched here. f_value and
+  * and is deliberately NOT touched here. f_bound and
   * v_linearization must be scaled together to keep the diagonal constant
-  * alpha = f_value - <v_linearization,x> equal to w * alpha. */
+  * alpha = f_bound - <v_linearization,x> equal to w * alpha. */
 
  void scale_diagonal_by_weight() {
   const auto w = v_Block.front()->get_objective_weight();
   if( w == 1.0 )
    return;
   f_value *= w;
+  f_bound *= w;
   for( auto & c : v_linearization )
    c *= w;
   }
