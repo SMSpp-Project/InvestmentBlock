@@ -380,6 +380,12 @@ class InvestmentFunction : public C05Function , public Block {
 
   intComputeLinearization = intLastParC05F ,
   ///< determines whether linearizations must be computed
+  /**< If nonzero, compute() also computes a linearization of the function
+   * at the current point, made of the derivative of the cost of the
+   * investment and of the linearization of the operational cost read off
+   * the dual values of the inner Block [see the general notes]; if zero,
+   * only the value is computed, and the dual values are not read. The
+   * default value is 1. */
 
   intLastParInvestmentF
   ///< first allowed new int parameter for derived classes
@@ -396,8 +402,12 @@ class InvestmentFunction : public C05Function , public Block {
  enum event_type_invest_func {
   eAtTheBeginning = e_last_event_type ,
   ///< event to be called right after compute() begins
-  /**< Type of events that will be called right after compute()
-   * begins. */
+  /**< Type of events that will be called right after compute() begins,
+   * before the inner Block is solved: e.g., a handler can change the data
+   * of the inner Block (a scenario) at every evaluation [see
+   * ThinComputeInterface::set_event_handler()]. A handler that returns
+   * eStopOK, resp. eStopError, ends compute() with kOK, resp. kError, and
+   * nothing is computed. */
 
   e_last_event_type = eAtTheBeginning + 1
   ///< convenience value to define new events

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the documentation of `InvestmentFunction` says what
+  `intComputeLinearization` does and its default, 1, and when the handlers
+  of `eAtTheBeginning` are called and what their return value does
+
 - the reading of a file refuses an `ObjectiveWeight` in the group of a
   `Component_<k>`, where it was read as the weight of the function and
   ignored, the weight of a component being that of its `InnerBlock`
