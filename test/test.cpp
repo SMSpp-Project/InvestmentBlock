@@ -1392,7 +1392,9 @@ class PoolSolver : public Solver {
 
 /// the global pool of the linearizations: shrunk from 5 to 2 it says removed
 /// the names 2 to 4, not all of them; a State of the pool of 2 put into the
-/// pool of 5 leaves empty the names 3 and 4 stored there
+/// pool of 5 leaves empty the names 3 and 4 stored there; and with both the
+/// constraints 2 x >= 10 and 3 x >= 30 violated, the linearization of the
+/// second is stored as 30 - 3 x
 
 static void test_global_pool( void )
 {
@@ -1419,6 +1421,18 @@ static void test_global_pool( void )
  check( ! ( f->is_linearization_there( 3 ) ||
 	    f->is_linearization_there( 4 ) ) , "a State of a pool of 2 put "
 	"into one of 5: the names 3 and 4 still there" );
+
+ f->set_implicit_constraints( { { 2 } , { 3 } } , { 10 , 30 } ,
+			      { INFINITY , INFINITY } );
+ f->compute( true );
+ check( f->has_linearization( false ) && f->compute_new_linearization( false ) ,
+	"two constraints violated: not two linearizations" );
+ f->store_linearization( 3 );
+ f->get_linearization_coefficients( &g , Block::Range( 0 , 1 ) , 3 );
+ check( close( g , -3 ) && close( f->get_linearization_constant( 3 ) , 30 ) ,
+	"two constraints violated: the second stored as " +
+	  std::to_string( f->get_linearization_constant( 3 ) ) + " + " +
+	  std::to_string( g ) + " x instead of 30 - 3 x" );
  delete ib;
  }
 

@@ -1458,15 +1458,8 @@ bool InvestmentFunction::has_linearization( bool diagonal )
  if( f_has_farkas_linearization )
   return( true );
 
- if( f_violated_constraint.first < Inf< Index >() ) {
-  // A constraint has been violated: materialize the vertical linearization
-  // (gradient of the violated constraint, per-asset columns landing on each
-  // asset's variable -- see vertical_linearization()).
-  vertical_linearization( v_linearization );
-  return( true );
-  }
-
- return( false );
+ // the gradient of the violated constraint, if any
+ return( f_violated_constraint.first < Inf< Index >() );
 }  // end( InvestmentFunction::has_linearization )
 
 
@@ -1490,8 +1483,10 @@ void InvestmentFunction::store_linearization( Index name , ModParam issueMod )
                                 "invalid global pool name: " +
                                 std::to_string( name ) ) );
 
- global_pool.store( get_linearization_constant() , v_linearization , name ,
-                    f_diagonal_linearization_required );
+ std::vector< double > scratch;
+ global_pool.store( get_linearization_constant() ,
+		    current_linearization( scratch ) , name ,
+		    f_diagonal_linearization_required );
 
  issue_pool_mod( C05FunctionMod::GlobalPoolAdded , Subset( { name } ) ,
                  issueMod );

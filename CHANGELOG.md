@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `InvestmentFunction::store_linearization()` stores the linearization of the
+  linear constraint found by the last `compute_new_linearization()`: where the
+  point violates several, those after the first were stored with their constant
+  and the coefficients of the first
+
 - `InvestmentFunction::get_lower_estimate()` and the constant of the diagonal
   linearization come out of the lower bound of the Solver of the inner
   `Block`, if finite, as in `BendersBFunction`, rather than out of the value

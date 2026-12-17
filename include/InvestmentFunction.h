@@ -2826,8 +2826,8 @@ class InvestmentFunction : public C05Function , public Block {
 
 /*--------------------------------------------------------------------------*/
  /// dense vertical linearization (gradient of the violated constraint)
- /** The single home of the vertical (feasibility) cut, shared by
-  * has_linearization() and current_linearization(). Per-asset semantics of
+ /** The single home of the vertical (feasibility) cut, read by
+  * current_linearization(). Per-asset semantics of
   * the implicit constraints: column j of v_A belongs to ASSET j (as the
   * netCDF format declares, NumConstraints x NumAssets) and lands on that
   * asset's variable asset_var( j ); every other entry is zero. */
@@ -2847,7 +2847,7 @@ class InvestmentFunction : public C05Function , public Block {
   * out of the certificate of infeasibility; otherwise the vertical one of
   * the violated linear constraint, written into \p scratch [see
   * vertical_linearization()]. Shared by the
-  * get_linearization_coefficients() flavours. */
+  * get_linearization_coefficients() flavours and store_linearization(). */
 
  const std::vector< double > & current_linearization(
                                     std::vector< double > & scratch ) const {
