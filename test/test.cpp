@@ -463,19 +463,21 @@ static netCDF::NcGroup components( unsigned int n ,
 /// with flow within 10 per unit of its kappa (line 0, type 1); for
 /// "intermittent" an IntermittentUnitBlock of power 10 per unit of its kappa
 /// and for "thermal" a ThermalUnitBlock of power 10 per copy (unit 0, type
-/// 0), alone on a single bus
+/// 0), alone on a single bus; "start" is "intermittent" with a
+/// ThermalUnitBlock besides, which is off and starts at its minimum power 2
 
 static netCDF::NcGroup short_supply( const std::string & what )
 {
  netCDF::NcGroup u;
  const bool line = ( what == "line" );
+ const bool start = ( what == "start" );
  auto g = investment( line ? 1 : 0 , 0 , 100 , 0 , u );
 
  auto th = u.addDim( "TimeHorizon" , 1 );
- u.addDim( "NumberUnits" , 1 );
- auto ng = u.addDim( "NumberElectricalGenerators" , 1 );
+ u.addDim( "NumberUnits" , start ? 2 : 1 );
+ auto ng = u.addDim( "NumberElectricalGenerators" , start ? 2 : 1 );
  auto nn = u.addDim( "NumberNodes" , line ? 2 : 1 );
- put_uint( u , "GeneratorNode" , ng , { 0 } );
+ put_uint( u , "GeneratorNode" , ng , { 0 , 0 } );
 
  if( line ) {
   auto nl = u.addDim( "NumberLines" , 1 );
@@ -490,14 +492,16 @@ static netCDF::NcGroup short_supply( const std::string & what )
 
  put( u , "ActivePowerDemand" , { nn , th } , { 50 } );
  auto t = u.addGroup( "UnitBlock_0" );
- if( what == "intermittent" ) {
+ if( ( what == "intermittent" ) || start ) {
   t.putAtt( "type" , "IntermittentUnitBlock" );
   put( t , "MaxPower" , 10 );
-  return( g );
+  if( ! start )
+   return( g );
+  t = u.addGroup( "UnitBlock_1" );
   }
 
  t.putAtt( "type" , "ThermalUnitBlock" );
- put( t , "MinPower" , 0 );
+ put( t , "MinPower" , start ? 2 : 0 );
  put( t , "MaxPower" , 10 );
  put( t , "DeltaRampUp" , 100 );
  put( t , "DeltaRampDown" , 100 );
@@ -506,7 +510,7 @@ static netCDF::NcGroup short_supply( const std::string & what )
  put( t , "ConstTerm" , 0 );
  put( t , "StartUpCost" , 0 );
  put( t , "InitialPower" , 0 );
- put_int( t , "InitUpDownTime" , 1 );
+ put_int( t , "InitUpDownTime" , start ? -1 : 1 );
  put_int( t , "MinUpTime" , 1 );
  put_int( t , "MinDownTime" , 1 );
  return( g );
@@ -1128,15 +1132,20 @@ static void test_round_trip_components( void )
 /*--------------------------------------------------------------------------*/
 /// where the inner Block is infeasible, at the size 1 of short_supply(), the
 /// InvestmentFunction says so, with a cut for a line and a unit that are
-/// resized, with no cut for a unit replicated, whose copies give none, nor
-/// for a resized asset with AssetFeasibilityCut 0
+/// resized, which asks for the first size that covers the demand, with no cut
+/// for a unit replicated, whose copies give none, nor for a resized asset with
+/// AssetFeasibilityCut 0
 
 static void test_feasibility_cut( void )
 {
- for( const auto & [ what , zero , cut ] :
-	std::vector< std::tuple< std::string , bool , bool > >
-	{ { "line" , false , true } , { "intermittent" , false , true } ,
-	  { "thermal" , false , false } , { "line" , true , false } } ) {
+ for( const auto & [ what , zero , size ] :
+      std::vector< std::tuple< std::string , bool , double > >{
+	{ "line" , false , 5 } ,
+	{ "intermittent" , false , 5 } ,
+	{ "start" , false , 4.8 } ,
+	{ "thermal" , false , 0 } ,
+	{ "line" , true , 0 } } ) {
+  const bool cut = size > 0;
   auto g = short_supply( what );
   if( zero )
    put_uint( g , "AssetFeasibilityCut" , g.getDim( "NumAssets" ) , { 0 } );
@@ -1150,6 +1159,13 @@ static void test_feasibility_cut( void )
   check( f->has_linearization( false ) == cut , name + ( cut ?
 	 ": no cut where the inner Block is infeasible" :
 	 ": a cut it cannot give" ) );
+  if( cut ) {
+   double coeff;
+   f->get_linearization_coefficients( &coeff );
+   check( close( -f->get_linearization_constant() / coeff , size ) ,
+	  name + ": the cut does not ask for the size " +
+	    std::to_string( size ) );
+   }
   delete ib;
   }
  }

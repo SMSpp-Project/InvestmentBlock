@@ -2652,14 +2652,15 @@ class InvestmentFunction : public C05Function , public Block {
   * right-hand side and bound where it stands. Nothing here has to know which
   * of them carry the design: the design-dependent terms make the coefficients
   * of the cut, which are read separately, and what is wanted here is the
-  * value of the whole, out of which the constant follows.
+  * value of the whole, out of which the constant follows. The multiplier of
+  * a bound of a ColVariable that is no Constraint is worked out of the others.
   *
   * It is the number the solvers already compute, FARKASPROOF in Gurobi and
   * the second output of CPXdualfarkas in CPLEX, and throw away; recomputing
   * it costs a sweep of the model, and is what keeps the cut available on the
   * solvers that do not hand it out. */
 
- FunctionValue compute_farkas_value( Index i );
+ FunctionValue compute_farkas_value( void );
 
 /*--------------------------------------------------------------------------*/
  /// adds to the linearization what is read on the \p i-th piece

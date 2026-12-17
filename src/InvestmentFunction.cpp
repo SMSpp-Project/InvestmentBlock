@@ -22,6 +22,7 @@
 #include "OneVarConstraint.h"
 #include "RBlockConfig.h"
 #include "InvestmentFunction.h"
+#include "LinearFunction.h"
 #include "SMSTypedefs.h"
 
 #include <algorithm>
@@ -1350,11 +1351,9 @@ void InvestmentFunction::read_farkas_linearization( CDASolver * solver ) {
 
  reset_linearization();
  try {
-  FunctionValue farkas = 0;
-  for( Index i = 0 ; i < get_number_investment_sub_blocks() ; ++i ) {
+  for( Index i = 0 ; i < get_number_investment_sub_blocks() ; ++i )
    update_linearization( i , true );
-   farkas += compute_farkas_value( i );
-   }
+  const auto farkas = compute_farkas_value();
 
   /* A certificate is a certificate only if it is positive here: the inner
    * Block is proved infeasible at this point by F( x ) > 0, and F( x ) <= 0
@@ -1850,24 +1849,40 @@ void InvestmentFunction::reset_linearization() {
 
 /*--------------------------------------------------------------------------*/
 
-Function::FunctionValue InvestmentFunction::compute_farkas_value( Index i )
+Function::FunctionValue InvestmentFunction::compute_farkas_value( void )
 {
- auto block = get_piece( i );
- if( ! block )
-  return( 0 );
+ auto block = v_Block.front();
 
  FunctionValue value = 0;
 
+ // the bounds that a ColVariable has out of its type, as the 1 of a relaxed
+ // binary one, or of being fixed are no Constraint, hence their multiplier is
+ // written nowhere: it is what the Constraint leave of the column, which a
+ // dual direction combines to 0
+ std::unordered_map< const ColVariable * , double > columns;
+ auto add_to_column = [ &columns ]( const ColVariable * var , double term ) {
+  if( var->is_unitary() || var->is_fixed() )
+   columns[ var ] += term;
+  };
+
  const auto obj_sign =
-  ( block->get_objective_sense() == Objective::eMin ) ? -1 : 1;
+   ( get_inner_block_objective_sense() == Objective::eMin ) ? -1 : 1;
 
  // the multiplier of a two-sided row or bound belongs to the side its sign
  // points at, which is the same rule the linearization of a UnitBlock reads
  // its duals by
- auto add = [ & value , obj_sign ]( const auto & c ) {
+ auto add = [ & ]( const auto & c ) {
   const auto dual = c.get_dual();
   if( dual == 0 )
    return;
+
+  if constexpr( std::is_base_of_v< OneVarConstraint ,
+				   std::decay_t< decltype( c ) > > )
+   add_to_column( static_cast< ColVariable * >( c.get_active_var( 0 ) ) ,
+		  dual );
+  else if( auto lf = dynamic_cast< LinearFunction * >( c.get_function() ) )
+   for( const auto & [ var , coeff ] : lf->get_v_var() )
+    add_to_column( var , dual * coeff );
 
   const auto lhs = c.get_lhs();
   const auto rhs = c.get_rhs();
@@ -1906,6 +1921,11 @@ Function::FunctionValue InvestmentFunction::compute_farkas_value( Index i )
 			NNConstraint , NPConstraint ,
 			ZOConstraint >( group , add ); } );
   }
+
+ for( const auto & [ var , left ] : columns )
+  value += left * ( var->is_fixed()           ? var->get_value()
+		    : ( obj_sign * left > 0 ) ? var->get_ub()
+					      : var->get_lb() );
 
  return( value );
  }  // end( InvestmentFunction::compute_farkas_value )

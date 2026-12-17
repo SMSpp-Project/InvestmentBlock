@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the feasibility cut of `InvestmentFunction` counts the bounds that a
+  `ColVariable` of the inner `Block` has out of its type or of being fixed,
+  as the 1 of a relaxed binary one, which are no `Constraint`: without them
+  it could cut away feasible designs
+
 - `InvestmentFunction::put_State( State && )` moves the global pool out of
   the `InvestmentFunctionState` it is given, rather than copying it out of a
   copy that MSVC made of the `dynamic_cast` to an rvalue reference
