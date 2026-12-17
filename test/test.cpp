@@ -1659,6 +1659,37 @@ static void test_split_solution( void )
 
  delete back;
  delete sol;
+
+ // a Solution with an inner Configuration, which is deleted before it
+ blocks.front()->generate_abstract_variables();
+ auto uc = blocks.front()->get_nested_Block( 0 );
+ auto & u = ( *uc->get_nested_Block( 0 )->get_static_variable_v< ColVariable >(
+   "u_thermal" ) )[ 0 ];
+ u.set_value( 3 );
+ auto cfg = new SimpleConfiguration< std::pair< int , Configuration * > >;
+ cfg->f_value = { 1 , new SimpleConfiguration< int >( 2 ) };
+ sol = ib->get_Solution( cfg , false );
+ delete cfg;
+
+ auto twice = sol->scale( 2 );
+ twice->write( ib );
+ check( u.get_value() == 6 , "split Solution: the commitment 3 scaled by 2 "
+			    "is " +
+			      std::to_string( u.get_value() ) );
+
+ auto again = sol->clone( true );
+ again->read( ib );
+ sg = new_group( "IBSolution" );
+ again->serialize( sg );
+ std::string type;
+ if( auto is = sg.getGroup( "InnerSolution" ); ! is.isNull() )
+  is.getAtt( "type" ).getValues( type );
+ check( type == "ColRowSolution" , "split Solution: the clone reads a '" +
+				    type + "' instead of a ColRowSolution" );
+
+ delete again;
+ delete twice;
+ delete sol;
  delete ib;
  }
 

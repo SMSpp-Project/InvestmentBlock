@@ -866,7 +866,8 @@ Solution * InvestmentBlock::get_Solution( Configuration *solc , bool emptys )
                                     std::pair< int ,  Configuration * > > *
                               >( solc ) ) {
   wsol = tsolc->f_value.first;
-  innr_cfg = tsolc->f_value.second;
+  if( tsolc->f_value.second )
+   innr_cfg = tsolc->f_value.second->clone();
   }
 
  auto sol = new InvestmentBlockSolution();
@@ -1221,9 +1222,12 @@ InvestmentBlockSolution * InvestmentBlockSolution::scale( double factor )
  for( auto & i : sol->v_design )
   i *= factor;
 
- for( auto s : sol->v_inner_Solutions )
-  if( s )
-   s->scale( factor );
+ for( auto & s : sol->v_inner_Solutions )
+  if( s ) {
+   auto inner_solution = s;
+   s = inner_solution->scale( factor );
+   delete inner_solution;
+   }
 
  return( sol );
 
@@ -1263,14 +1267,16 @@ InvestmentBlockSolution * InvestmentBlockSolution::clone( bool empty ) const
 {
  auto sol = new InvestmentBlockSolution();
 
+ sol->f_inner_wanted = f_inner_wanted;
+ if( f_inner_Configuration )
+  sol->f_inner_Configuration = f_inner_Configuration->clone();
+
  if( ! empty ) {
   sol->v_design = v_design;
 
   sol->v_inner_Solutions.reserve( v_inner_Solutions.size() );
   for( auto s : v_inner_Solutions )
    sol->v_inner_Solutions.push_back( s ? s->clone() : nullptr );
-
-  sol->f_inner_wanted = f_inner_wanted;
   }
 
  return( sol );

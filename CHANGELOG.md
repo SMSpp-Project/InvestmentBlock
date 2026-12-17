@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `InvestmentBlockSolution` keeps a copy of the inner `Configuration` it is
+  given, which it used to delete along with its owner; `scale()` scales the
+  inner `Solution`, rather than leaking their scaled versions, and `clone()`
+  keeps the configuration of the original, even if empty
+
 - `InvestmentFunction::store_linearization()` stores the linearization of the
   linear constraint found by the last `compute_new_linearization()`: where the
   point violates several, those after the first were stored with their constant

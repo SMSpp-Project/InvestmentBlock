@@ -422,7 +422,7 @@ public:
   * in the first case or if curr_cfg == nullptr). Then, in all cases the
   * value of the design variables is saved. If ws is nonzero, then the
   * Solution of the inner Block in the InvestmentFunction is saved as well,
-  * passing innr_cfg (which may be nullptr) when read()-ing it.
+  * passing a copy of innr_cfg (which may be nullptr) when read()-ing it.
   *
   * Note that InvestmentBlock may not contain some or all of the required
   * solution, if the corresponding Variable/InvestmentFunction have not
