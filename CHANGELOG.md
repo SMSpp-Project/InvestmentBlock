@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the destructor of `InvestmentBlock` deletes the `Objective` of each
+  component, which `add_component()` makes and nobody deleted: its
+  `InvestmentFunction` was leaked, and with it the inner `Block` it owns
+
 - `InvestmentBlockSolution` keeps a copy of the inner `Configuration` it is
   given, which it used to delete along with its owner; `scale()` scales the
   inner `Solution`, rather than leaking their scaled versions, and `clone()`

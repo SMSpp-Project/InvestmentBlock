@@ -566,8 +566,13 @@ InvestmentBlock::~InvestmentBlock()
   delete parked.root;
   }
 
- for( auto block : v_Block )
+ // the Objective of a component is deleted by whoever made it, i.e.,
+ // add_component(), and its InvestmentFunction with it
+ for( auto block : v_Block ) {
+  const auto obj = block->get_objective();
   delete block;
+  delete obj;
+  }
  v_Block.clear();
 
  Constraint::clear( v_constraints );
