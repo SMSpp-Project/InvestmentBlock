@@ -197,9 +197,9 @@ static void refuse_generator( const netCDF::NcGroup & grp ,
 
 /*--------------------------------------------------------------------------*/
 
-// the weight of a component is that of the Objective of its inner Block: one
-// in its own group is read as the weight of its function, which add_component()
-// wraps in a Block of weight 1
+// the weight of a component is that of the Objective of its inner Block:
+// one in its own group is read as the weight of its function, which
+// add_component() wraps in a Block of weight 1
 
 static void refuse_component_weight( const netCDF::NcGroup & grp ,
 				     const std::string & where )

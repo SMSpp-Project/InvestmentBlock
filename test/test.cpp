@@ -1425,7 +1425,8 @@ static void test_global_pool( void )
  f->set_implicit_constraints( { { 2 } , { 3 } } , { 10 , 30 } ,
 			      { INFINITY , INFINITY } );
  f->compute( true );
- check( f->has_linearization( false ) && f->compute_new_linearization( false ) ,
+ check( f->has_linearization( false ) &&
+	f->compute_new_linearization( false ) ,
 	"two constraints violated: not two linearizations" );
  f->store_linearization( 3 );
  f->get_linearization_coefficients( &g , Block::Range( 0 , 1 ) , 3 );
