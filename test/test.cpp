@@ -798,6 +798,16 @@ static void test_meshed_line( void )
  // the operational cost 3000 - 1200 x and the investment cost 100 x
  check_linearization( f , 1 , 0.05 , 3000 - 1200 + 100 ,
 		      "a line of a meshed network" );
+ // the time and the accuracy are those of the Solver of the inner Block
+ auto solver = f->get_nested_Block( 0 )->get_registered_solvers().front();
+ f->set_par( InvestmentFunction::dblMaxTime , 123.0 );
+ f->set_par( InvestmentFunction::dblRelAcc , 1e-3 );
+ check( close( solver->get_dbl_par( Solver::dblMaxTime ) , 123 ) &&
+	  close( f->get_dbl_par( InvestmentFunction::dblMaxTime ) , 123 ) ,
+	"dblMaxTime is not that of the Solver of the inner Block" );
+ check( close( solver->get_dbl_par( Solver::dblRelAcc ) , 1e-3 ) &&
+	  close( f->get_dbl_par( InvestmentFunction::dblRelAcc ) , 1e-3 ) ,
+	"dblRelAcc is not that of the Solver of the inner Block" );
  delete ib;
  }
 

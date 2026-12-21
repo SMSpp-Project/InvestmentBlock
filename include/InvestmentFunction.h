@@ -822,6 +822,13 @@ class InvestmentFunction : public C05Function , public Block {
   *
   * - #dblAAccMlt
   *
+  * - #dblMaxTime and #dblRelAcc, which are given to the Solver of the inner
+  *   Block as its Solver::dblMaxTime and Solver::dblRelAcc, as
+  *   BendersBFunction does: they are those a Solver minimizing this
+  *   InvestmentFunction asks at each call to compute(). Before the inner
+  *   Block has a Solver they are ignored, since the BlockSolverConfig that
+  *   gives it one comes with its own.
+  *
   * @param par The parameter to be set.
   *
   * @param value The value of the parameter. */
@@ -832,6 +839,13 @@ class InvestmentFunction : public C05Function , public Block {
    AAccMlt = value;
    return;
    }
+
+  if( ( par == dblMaxTime ) || ( par == dblRelAcc ) )
+   if( auto solver = get_inner_solver() ) {
+    solver->set_par(
+      par == dblMaxTime ? Solver::dblMaxTime : Solver::dblRelAcc , value );
+    return;
+    }
 
   C05Function::set_par( par , value );
   }
@@ -916,6 +930,9 @@ class InvestmentFunction : public C05Function , public Block {
   *
   * - #dblAAccMlt
   *
+  * - #dblMaxTime and #dblRelAcc, which are those of the Solver of the inner
+  *   Block, if it has one [see set_par()]
+  *
   * Any other parameter is handled by the C05Function.
   *
   * @param par The parameter whose value is desired.
@@ -926,6 +943,11 @@ class InvestmentFunction : public C05Function , public Block {
  {
   if( par == dblAAccMlt )
    return( AAccMlt );
+
+  if( ( par == dblMaxTime ) || ( par == dblRelAcc ) )
+   if( auto solver = get_inner_solver() )
+    return( solver->get_dbl_par( par == dblMaxTime ? Solver::dblMaxTime
+						    : Solver::dblRelAcc ) );
 
   return( C05Function::get_dbl_par( par ) );
   }

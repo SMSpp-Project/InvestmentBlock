@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `InvestmentFunction` gives `dblMaxTime` and `dblRelAcc` to the `Solver` of
+  its inner `Block`, and reads them back from it, as `BendersBFunction` does:
+  they went to `C05Function`, which drops them, so the time and the accuracy
+  asked by the `Solver` minimizing the function never reached it;
+  `compute()` returns `kStopTime`, and not `kError`, if that `Solver` stops
+  on its time with no solution
+
 - the destructor of `InvestmentBlock` deletes the `Objective` of each
   component, which `add_component()` makes and nobody deleted: its
   `InvestmentFunction` was leaked, and with it the inner `Block` it owns

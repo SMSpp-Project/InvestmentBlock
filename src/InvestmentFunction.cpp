@@ -1243,6 +1243,14 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
    return( Solver::kInfeasible );
    }
 
+  // a Solver out of time [see set_par()] is not in error: nothing is known
+  // of the value, whose two estimates are infinite
+  if( f_solver_status == Solver::kStopTime ) {
+   f_bound = -worst_value();
+   f_has_value = true;
+   return( f_solver_status );
+   }
+
   // the Solver of the inner Block gave no solution and no proof that there
   // is none: which of the two it was is said, the kError that reaches the
   // caller telling neither the status nor which Solver returned it
