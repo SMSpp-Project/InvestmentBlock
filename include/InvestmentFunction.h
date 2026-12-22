@@ -792,6 +792,11 @@ class InvestmentFunction : public C05Function , public Block {
   }
 
 /*--------------------------------------------------------------------------*/
+ using C05Function::set_par;  // restore the hidden overloaded methods
+ using C05Function::get_int_par;
+ using C05Function::get_dbl_par;
+ using C05Function::get_str_par;
+
  /// set a given integer (int) numerical parameter
  /** Set a given integer (int) numerical parameter. InvestmentFunction takes
   * care of the following parameters:
@@ -1469,6 +1474,9 @@ class InvestmentFunction : public C05Function , public Block {
 /*--------------------------------------------------------------------------*/
 /** @name Saving the data of the InvestmentFunction
  *  @{ */
+
+ using Block::serialize;  // restore the hidden overloaded methods
+ using Block::print;
 
  /// serialize an InvestmentFunction into a netCDF::NcGroup
  /** Serialize an InvestmentFunction into a netCDF::NcGroup. Note that,
