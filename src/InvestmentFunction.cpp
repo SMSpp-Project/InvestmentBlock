@@ -650,6 +650,13 @@ void InvestmentFunction::set_par( const idx_type par , const int value ) {
    break;
   }
 
+  case( intMaxIter ):
+   if( auto solver = get_inner_solver() ) {
+    solver->set_par( Solver::intMaxIter , value );
+    break;
+    }
+   [[fallthrough]];
+
   default: C05Function::set_par( par , value );
  }
 }  // end( InvestmentFunction::set_par )
@@ -1199,6 +1206,20 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
     }
    } ) : Inf< EventID >();
 
+ // the accuracy and the cutoffs, in the units of the value w ( v + l ), for
+ // the Solver, which sees neither w nor l, as in LagBFunction
+ if( const auto w = v_Block.front()->get_objective_weight(); w > 0 ) {
+  FunctionValue l = 0;
+  std::vector< double > unused( v_x.size() , 0 );
+  add_linear_term( l , unused );
+  if( ! std::isnan( f_abs_acc ) )
+   solver->set_par( Solver::dblAbsAcc , f_abs_acc / w );
+  if( ! std::isnan( f_up_cut ) )
+   solver->set_par( Solver::dblUpCutOff , f_up_cut / w - l );
+  if( ! std::isnan( f_lw_cut ) )
+   solver->set_par( Solver::dblLwCutOff , f_lw_cut / w - l );
+  }
+
  f_solver_status = solver->compute();
 
  if( event_id < Inf< EventID >() )
@@ -1227,51 +1248,73 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
 
  // a Solver may leave a point behind along with its proof of infeasibility,
  // as HiGHS does after its interior point method: the status says which of
- // the two answers it is
- if( ( f_solver_status == Solver::kInfeasible ) ||
-     ( ! solver->has_var_solution() ) ) {
+ // the two answers it is. A *provably* infeasible inner subproblem is an
+ // answer at the worst value, not an error, as done above for violated
+ // linear constraints
+ if( f_solver_status == Solver::kInfeasible ) {
   f_value = worst_value();
   output_function_value();
+  read_farkas_linearization( solver );
+  return( Solver::kInfeasible );
+  }
 
-  // A *provably* infeasible inner subproblem is a kOK-type answer at the
-  // worst value (+Inf for a minimization), not an unrecoverable error: report
-  // it as such so the caller (e.g. the bundle) treats this point as infeasible
-  // and proceeds, exactly as done above for violated linear constraints. Only
-  // a genuine failure with no proof of infeasibility is a kError.
-  if( f_solver_status == Solver::kInfeasible ) {
-   read_farkas_linearization( solver );
-   return( Solver::kInfeasible );
-   }
+ // the two estimates of the value are the bounds of the Solver, whatever its
+ // status, as in BendersBFunction; infinite is "not known", save after kOK,
+ // which Solver.h allows only with both finite and within the accuracy: a
+ // bound the Solver does not give (a LagrangianDualSolver stopped on its
+ // estimate of the gap, a simulation) is then the other one
+ const bool minimize =
+   ( get_inner_block_objective_sense() == Objective::eMin );
+ f_value = minimize ? solver->get_ub() : solver->get_lb();
+ f_bound = minimize ? solver->get_lb() : solver->get_ub();
+ const bool has_value = std::abs( f_value ) < Inf< FunctionValue >();
+ const bool has_bound = std::abs( f_bound ) < Inf< FunctionValue >();
+ if( f_solver_status == kOK ) {
+  if( ! has_bound )
+   f_bound = f_value;
+  else if( ! has_value )
+   f_value = f_bound;
+  }
 
-  // a Solver out of time [see set_par()] is not in error: nothing is known
-  // of the value, whose two estimates are infinite
-  if( f_solver_status == Solver::kStopTime ) {
-   f_bound = -worst_value();
+ if( ( ! has_value ) && ( ! has_bound ) ) {
+  output_function_value();
+
+  // a Solver stopped short (out of time, say) is not in error: nothing is
+  // known of the value, whose two estimates are infinite
+  if( ( f_solver_status > kOK ) && ( f_solver_status < kError ) ) {
    f_has_value = true;
    return( f_solver_status );
    }
 
-  // the Solver of the inner Block gave no solution and no proof that there
-  // is none: which of the two it was is said, the kError that reaches the
+  // the Solver of the inner Block gave no value and no proof that there is
+  // none: which of the two it was is said, the kError that reaches the
   // caller telling neither the status nor which Solver returned it
   std::cout << "InvestmentFunction::compute(): " << solver->classname()
-            << " on the inner Block returned status " << f_solver_status
-            << " with no solution and no proof of infeasibility" << std::endl;
+	    << " on the inner Block returned status " << f_solver_status
+	    << " with no value, no bound and no proof of infeasibility"
+	    << std::endl;
 
   return( kError );
  }
 
- f_value = solver->get_var_value();
- f_bound = ( get_inner_block_objective_sense() == Objective::eMin )
-	     ? solver->get_lb()
-	     : solver->get_ub();
- if( std::abs( f_bound ) >= Inf< FunctionValue >() )  // there is none
-  f_bound = f_value;
+ // the linearization needs the dual solution, and the primal one with a
+ // UnitBlock asset [see update_linearization()], unless they came one at a
+ // time [see eEverySolution], and its constant the bound: lacking them, the
+ // point has a value and no linearization, as in BendersBFunction
+ const bool linearization =
+   f_compute_linearization &&
+   ( std::abs( f_bound ) < Inf< FunctionValue >() ) &&
+   ( num_solutions || v_asset_type.empty() ||
+     ( solver->has_dual_solution() &&
+       ( solver->has_var_solution() ||
+	 ( std::find( v_asset_type.begin() , v_asset_type.end() ,
+		      eUnitBlock ) ==
+	   v_asset_type.end() ) ) ) );
 
  // Compute the linearization if required
 
  reset_linearization();
- if( f_compute_linearization ) {
+ if( linearization ) {
   try {
    // the value function is the sum of the contributions of the sub-Blocks
    // that carry the investment, and so is its linearization: they have to be
@@ -1322,7 +1365,7 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
 
  // At this point, if a linearization has been computed, then a diagonal
  // linearization is available.
- f_has_diagonal_linearization = f_compute_linearization;
+ f_has_diagonal_linearization = linearization;
 
  f_has_value = true;
 

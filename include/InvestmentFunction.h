@@ -811,6 +811,10 @@ class InvestmentFunction : public C05Function , public Block {
   *                             value is 1, which means that linearizations
   *                             are computed.
   *
+  * - #intMaxIter, which is given to the Solver of the inner Block as its
+  *   Solver::intMaxIter, as BendersBFunction does, and ignored before the
+  *   inner Block has a Solver [see set_par( idx_type , double )].
+  *
   * Any other parameter is handled by the C05Function.
   *
   * @param par The parameter to be set.
@@ -834,22 +838,49 @@ class InvestmentFunction : public C05Function , public Block {
   *   Block has a Solver they are ignored, since the BlockSolverConfig that
   *   gives it one comes with its own.
   *
+  * - #dblRAccLin and #dblAAccLin, given in the same way as the
+  *   CDASolver::dblRAccDSol and CDASolver::dblAAccDSol of the Solver, as
+  *   BendersBFunction does: the linearization comes from the dual solution.
+  *
+  * - #dblAbsAcc, #dblUpCutOff and #dblLwCutOff, in the units of the value
+  *   w ( v + l ): each compute() gives the Solver a cutoff c as c / w - l and
+  *   the accuracy a as a / w, as LagBFunction does, none of them if w <= 0.
+  *
   * @param par The parameter to be set.
   *
   * @param value The value of the parameter. */
 
  void set_par( idx_type par , double value ) override
  {
-  if( par == dblAAccMlt ) {
-   AAccMlt = value;
-   return;
+  switch( par ) {
+   case( dblAAccMlt ):
+    AAccMlt = value;
+    return;
+   case( dblAbsAcc ):
+    f_abs_acc = value;
+    return;
+   case( dblUpCutOff ):
+    f_up_cut = value;
+    return;
+   case( dblLwCutOff ):
+    f_lw_cut = value;
+    return;
    }
 
-  if( ( par == dblMaxTime ) || ( par == dblRelAcc ) )
-   if( auto solver = get_inner_solver() ) {
-    solver->set_par(
-      par == dblMaxTime ? Solver::dblMaxTime : Solver::dblRelAcc , value );
-    return;
+  if( auto solver = get_inner_solver() )
+   switch( par ) {
+    case( dblMaxTime ):
+     solver->set_par( Solver::dblMaxTime , value );
+     return;
+    case( dblRelAcc ):
+     solver->set_par( Solver::dblRelAcc , value );
+     return;
+    case( dblRAccLin ):
+     solver->set_par( CDASolver::dblRAccDSol , value );
+     return;
+    case( dblAAccLin ):
+     solver->set_par( CDASolver::dblAAccDSol , value );
+     return;
     }
 
   C05Function::set_par( par , value );
@@ -913,6 +944,9 @@ class InvestmentFunction : public C05Function , public Block {
   *
   * - #intComputeLinearization
   *
+  * - #intMaxIter, which is that of the Solver of the inner Block, if it has
+  *   one [see set_par()]
+  *
   * Any other parameter is handled by the C05Function.
   *
   * @param par The parameter whose value is desired.
@@ -923,6 +957,9 @@ class InvestmentFunction : public C05Function , public Block {
   switch( par ) {
    case( intGPMaxSz ):              return( global_pool.size() );
    case( intComputeLinearization ): return( f_compute_linearization );
+   case( intMaxIter ):
+    if( auto solver = get_inner_solver() )
+     return( solver->get_int_par( Solver::intMaxIter ) );
    }
 
   return( C05Function::get_int_par( par ) );
@@ -935,8 +972,11 @@ class InvestmentFunction : public C05Function , public Block {
   *
   * - #dblAAccMlt
   *
-  * - #dblMaxTime and #dblRelAcc, which are those of the Solver of the inner
-  *   Block, if it has one [see set_par()]
+  * - #dblMaxTime, #dblRelAcc, #dblRAccLin and #dblAAccLin, which are those
+  *   of the Solver of the inner Block, if it has one [see set_par()]
+  *
+  * - #dblAbsAcc, #dblUpCutOff and #dblLwCutOff, in the units of this
+  *   InvestmentFunction, once set [see set_par()]
   *
   * Any other parameter is handled by the C05Function.
   *
@@ -949,10 +989,24 @@ class InvestmentFunction : public C05Function , public Block {
   if( par == dblAAccMlt )
    return( AAccMlt );
 
-  if( ( par == dblMaxTime ) || ( par == dblRelAcc ) )
-   if( auto solver = get_inner_solver() )
-    return( solver->get_dbl_par( par == dblMaxTime ? Solver::dblMaxTime
-						    : Solver::dblRelAcc ) );
+  if( ( par == dblAbsAcc ) && ( ! std::isnan( f_abs_acc ) ) )
+   return( f_abs_acc );
+  if( ( par == dblUpCutOff ) && ( ! std::isnan( f_up_cut ) ) )
+   return( f_up_cut );
+  if( ( par == dblLwCutOff ) && ( ! std::isnan( f_lw_cut ) ) )
+   return( f_lw_cut );
+
+  if( auto solver = get_inner_solver() )
+   switch( par ) {
+    case( dblMaxTime ):
+     return( solver->get_dbl_par( Solver::dblMaxTime ) );
+    case( dblRelAcc ):
+     return( solver->get_dbl_par( Solver::dblRelAcc ) );
+    case( dblRAccLin ):
+     return( solver->get_dbl_par( CDASolver::dblRAccDSol ) );
+    case( dblAAccLin ):
+     return( solver->get_dbl_par( CDASolver::dblAAccDSol ) );
+    }
 
   return( C05Function::get_dbl_par( par ) );
   }
@@ -1650,17 +1704,19 @@ class InvestmentFunction : public C05Function , public Block {
  /// returns the value of the InvestmentFunction
  /** Returns the value \f$ \mathcal{F}( x ) \f$ in (1) of the class comments
   * computed by the last call to compute(), i.e., the cost of the investment
-  * plus the operational cost \f$ Q( x ) \f$, which is the value that the
-  * Solver of the inner Block gives for its solution [see
-  * Solver::get_var_value()], the mean of the values of its solutions for a
+  * plus the operational cost \f$ Q( x ) \f$, which is the upper bound of the
+  * Solver of the inner Block [see Solver::get_ub()] if its Objective is a
+  * minimization one, and its lower bound otherwise, as in BendersBFunction:
+  * the value of a solution, the mean of the values of its solutions for a
   * Solver giving several; whether it is an optimal value, a lower bound or an
-  * estimate
-  * depends on that Solver [see the class comments]. If compute() has not been
-  * called yet, or the last call found the investment outside the domain (a
-  * linear constraint of the InvestmentBlock violated, or the inner Block
-  * infeasible), or it found no solution, the value is \f$ +\infty \f$ if the
-  * Objective of the inner Block is a minimization one, and \f$ -\infty \f$
-  * otherwise. */
+  * estimate depends on that Solver [see the class comments]. After kOK, which
+  * Solver.h allows only with both bounds finite and within the accuracy, a
+  * bound the Solver does not give is the other one. If compute() has not
+  * been called yet, or the last call found the investment outside the domain
+  * (a linear constraint of the InvestmentBlock violated, or the inner Block
+  * infeasible), or the Solver has no such bound, the value is
+  * \f$ +\infty \f$ if the Objective of the inner Block is a minimization
+  * one, and \f$ -\infty \f$ otherwise. */
 
  FunctionValue get_value( void ) override;
 
@@ -1669,8 +1725,9 @@ class InvestmentFunction : public C05Function , public Block {
  /** If the Objective of the inner Block is a minimization one, this is
   * get_value() with the lower bound of the Solver of the inner Block [see
   * Solver::get_lb()] in place of the value of its solution, which is above
-  * it when the Solver has stopped before optimality; get_value() if the
-  * Solver has no finite lower bound, or the Objective is a maximization
+  * it when the Solver has stopped before optimality, as in BendersBFunction:
+  * \f$ -\infty \f$ if the Solver has no finite lower bound, save after kOK,
+  * when it is get_value(); get_value() if the Objective is a maximization
   * one. */
 
  FunctionValue get_lower_estimate( void ) override {
@@ -2016,8 +2073,17 @@ class InvestmentFunction : public C05Function , public Block {
  ///< f_value with the bound of the inner Solver in place of its value
  /**< The estimate of the value on the side opposite to that of the
   * solutions, i.e., the lower one for a minimization: out of it comes the
-  * constant of the diagonal linearization. It is f_value if the Solver has
-  * no finite bound. */
+  * constant of the diagonal linearization. Infinite if the Solver has no
+  * finite bound, save after kOK [see compute_pieces()]. */
+
+ double f_abs_acc = std::numeric_limits< double >::quiet_NaN();
+ ///< dblAbsAcc, NaN until set [see set_par( idx_type , double )]
+
+ double f_up_cut = std::numeric_limits< double >::quiet_NaN();
+ ///< dblUpCutOff, NaN until set [see set_par( idx_type , double )]
+
+ double f_lw_cut = std::numeric_limits< double >::quiet_NaN();
+ ///< dblLwCutOff, NaN until set [see set_par( idx_type , double )]
 
  std::vector< Index > v_asset_indices;
  ///< indices of the assets that are subject to investment

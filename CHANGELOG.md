@@ -57,6 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `compute()` returns `kStopTime`, and not `kError`, if that `Solver` stops
   on its time with no solution
 
+- `InvestmentFunction` gives the `Solver` of its inner `Block` `intMaxIter`,
+  `dblRAccLin`, `dblAAccLin`, `dblAbsAcc`, `dblUpCutOff` and `dblLwCutOff`,
+  as `BendersBFunction` and `LagBFunction` do: they were dropped. This
+  changes the layout of the class
+
+- the estimates of `InvestmentFunction` are the bounds of its `Solver`, as
+  in `BendersBFunction`, the one missing after `kOK` being the other: after
+  a stop with no lower bound, the lower estimate was the value of the
+  solution, an upper bound
+
 - the destructor of `InvestmentBlock` deletes the `Objective` of each
   component, which `add_component()` makes and nobody deleted: its
   `InvestmentFunction` was leaked, and with it the inner `Block` it owns

@@ -94,6 +94,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -1319,18 +1320,40 @@ static void test_remove_variables( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// a Solver stopped at the value 2100 with the lower bound it is given, which
-/// leaves the dual values that it finds in the Block
+/// a Solver that returns the status and the bounds it is given, with or
+/// without the solutions, which leaves the dual values that it finds in the
+/// Block, and keeps the parameters it is given
 
 class StoppedSolver : public CDASolver
 {
  public:
- double lb;
- int compute( bool changedvars = true ) override { return( kOK ); }
+ int status = kOK;
+ double lb = 2000;
+ double ub = 2100;
+ bool var = true;
+ bool dual = true;
+ std::map< idx_type , double > dbl;
+ std::map< idx_type , int > ints;
+ int compute( bool changedvars = true ) override { return( status ); }
  void get_var_solution( Configuration * solc = nullptr ) override { }
  void get_dual_solution( Configuration * solc = nullptr ) override { }
- OFValue get_var_value( void ) override { return( 2100 ); }
+ bool has_var_solution( void ) override { return( var ); }
+ bool has_dual_solution( void ) override { return( dual ); }
  OFValue get_lb( void ) override { return( lb ); }
+ OFValue get_ub( void ) override { return( ub ); }
+ using CDASolver::set_par;
+ using CDASolver::get_int_par;
+ using CDASolver::get_dbl_par;
+ void set_par( idx_type par , int value ) override { ints[ par ] = value; }
+ void set_par( idx_type par , double value ) override { dbl[ par ] = value; }
+ int get_int_par( idx_type par ) const override {
+  const auto it = ints.find( par );
+  return( it == ints.end() ? 0 : it->second );
+  }
+ double get_dbl_par( idx_type par ) const override {
+  const auto it = dbl.find( par );
+  return( it == dbl.end() ? 0 : it->second );
+  }
 
  private:
  const std::string & private_name( void ) const override {
@@ -1341,10 +1364,10 @@ class StoppedSolver : public CDASolver
 
 /// the weight of the Objective of the inner Block, changed after a
 /// compute(), weights the next one: at 1 copy of thermal_bus() the value
-/// 2200 and the linearization -300 become 4400 and -600 with the weight 2,
-/// and an inner Solver with the lower bound 2000 below its value 2100 gives
-/// 4200 as the lower estimate and as the value of the linearization, which
-/// are 4400 with no lower bound
+/// 2200 and the linearization -300 become 4400 and -600 with the weight 2;
+/// and with the weight 2 and the linear term 100, the bounds 2000 and 2100
+/// of an inner Solver are the estimates 4200 and 4400 [see
+/// test_inner_bounds()]
 
 static void test_weight_changed( void )
 {
@@ -1360,20 +1383,120 @@ static void test_weight_changed( void )
  check( close( v , 4400 ) && close( g , -600 ) , "weight changed to 2: "
 	"value " + std::to_string( v ) + " and linearization " +
 	std::to_string( g ) + " instead of 4400 and -600" );
+ delete ib;
+ }
 
+/*--------------------------------------------------------------------------*/
+/// the two estimates and the linearization of InvestmentFunction out of the
+/// status and the bounds of the Solver of its inner Block, at 1 copy of
+/// thermal_bus() with the weight 2 (the value of the function is
+/// 2 ( v + 100 ), the bounds 2000 and 2100 are 4200 and 4400): the bounds as
+/// they are, as in BendersBFunction; after kOK, which Solver.h gives only
+/// with both bounds finite, the one missing is the other, both ways; with no
+/// finite lower bound, or with no primal solution for the UnitBlock asset,
+/// a value and no linearization; and the parameters that go to the Solver,
+/// the cutoffs and the absolute accuracy out of the units of the function
+
+static void test_inner_bounds( void )
+{
+ InvestmentFunction * f;
+ auto ib = load( thermal_bus( 100 ) , f );
+ f->get_nested_Block( 0 )->set_objective_weight( 2 );
  StoppedSolver solver;
  f->get_nested_Block( 0 )->register_Solver( &solver , true );
- for( const double lb : { 2000.0 , -Inf< double >() } ) {
-  solver.lb = lb;
-  v = value( f , 1 , g );
-  const double lower = lb == 2000 ? 4200 : 4400;
-  check( close( v , 4400 ) && close( f->get_upper_estimate() , 4400 ) &&
-	   close( f->get_lower_estimate() , lower ) &&
-	   close( f->get_linearization_constant() + g , lower ) ,
-	 "the lower bound " + std::to_string( lb ) + ": lower estimate " +
-	   std::to_string( f->get_lower_estimate() ) + " and linearization " +
-	   std::to_string( f->get_linearization_constant() + g ) );
+ static_cast< ColVariable * >( f->get_active_var( 0 ) )->set_value( 1 );
+
+ const double INF = Inf< double >();
+ struct Case
+ {
+  int status;
+  double lb , ub;
+  bool var;
+  int ret;
+  double value , lower;
+  bool lin;
+  };
+ const std::vector< Case > cases = {
+  { Solver::kStopIter , 2000 , 2100 , true , Solver::kStopIter , 4400 , 4200 ,
+    true } ,
+  { Solver::kOK , -INF , 2100 , true , Solver::kOK , 4400 , 4400 , true } ,
+  { Solver::kOK , 2000 , INF , true , Solver::kOK , 4200 , 4200 , true } ,
+  { Solver::kStopIter , -INF , 2100 , true , Solver::kStopIter , 4400 , -INF ,
+    false } ,
+  { Solver::kStopIter , 2000 , INF , true , Solver::kStopIter , INF , 4200 ,
+    true } ,
+  { Solver::kCutOff , 2000 , INF , false , Solver::kCutOff , INF , 4200 ,
+    false } ,
+  { Solver::kStopTime , -INF , INF , false , Solver::kStopTime , INF , -INF ,
+    false } ,
+  { Solver::kOK , -INF , INF , true , Solver::kError , 0 , 0 , false }
+  };
+
+ for( const auto & c : cases ) {
+  solver.status = c.status;
+  solver.lb = c.lb;
+  solver.ub = c.ub;
+  solver.var = c.var;
+  const auto ret = f->compute( true );
+  const std::string what = "status " + std::to_string( c.status ) +
+			   ", bounds " + std::to_string( c.lb ) + " and " +
+			   std::to_string( c.ub );
+  check( ret == c.ret ,
+	 what + ": compute() returns " + std::to_string( ret ) );
+  if( c.ret == Solver::kError )
+   continue;
+  const auto v = f->get_value();
+  const auto lw = f->get_lower_estimate();
+  const auto same = []( double a , double b ) {
+   return( ( std::isinf( a ) || std::isinf( b ) ) ? a == b : close( a , b ) );
+   };
+  check( same( v , c.value ) && same( f->get_upper_estimate() , c.value ) &&
+	   same( lw , c.lower ) ,
+	 what + ": value " + std::to_string( v ) + " and lower estimate " +
+	   std::to_string( lw ) );
+  const bool lin = f->has_linearization( true );
+  double g = 0;
+  if( lin )
+   f->get_linearization_coefficients( &g );
+  check( lin == c.lin ,
+	 what + ": linearization " + ( lin ? "given" : "not given" ) );
+  if( lin && c.lin )
+   check( close( f->get_linearization_constant() + g , c.lower ) ,
+	  what + ": linearization at 1 " +
+	    std::to_string( f->get_linearization_constant() + g ) );
   }
+
+ // the parameters: the cutoffs c become c / 2 - 100 and the absolute
+ // accuracy a becomes a / 2 at the next compute(), the others go as they are
+ solver.status = Solver::kOK;
+ solver.lb = 2000;
+ solver.ub = 2100;
+ solver.var = true;
+ f->set_par( Function::dblUpCutOff , 5000.0 );
+ f->set_par( Function::dblLwCutOff , 1000.0 );
+ f->set_par( Function::dblAbsAcc , 10.0 );
+ f->set_par( C05Function::dblRAccLin , 1e-3 );
+ f->set_par( C05Function::dblAAccLin , 1e-4 );
+ f->set_par( Function::intMaxIter , 7 );
+ f->compute( true );
+ check( close( solver.dbl[ Solver::dblUpCutOff ] , 2400 ) &&
+	  close( solver.dbl[ Solver::dblLwCutOff ] , 400 ) &&
+	  close( solver.dbl[ Solver::dblAbsAcc ] , 5 ) &&
+	  close( solver.dbl[ CDASolver::dblRAccDSol ] , 1e-3 ) &&
+	  close( solver.dbl[ CDASolver::dblAAccDSol ] , 1e-4 ) &&
+	  ( solver.ints[ Solver::intMaxIter ] == 7 ) ,
+	"parameters given to the Solver: cutoffs " +
+	  std::to_string( solver.dbl[ Solver::dblUpCutOff ] ) + " and " +
+	  std::to_string( solver.dbl[ Solver::dblLwCutOff ] ) +
+	  ", absolute accuracy " +
+	  std::to_string( solver.dbl[ Solver::dblAbsAcc ] ) );
+ check( close( f->get_dbl_par( Function::dblUpCutOff ) , 5000 ) &&
+	  close( f->get_dbl_par( Function::dblLwCutOff ) , 1000 ) &&
+	  close( f->get_dbl_par( Function::dblAbsAcc ) , 10 ) &&
+	  close( f->get_dbl_par( C05Function::dblRAccLin ) , 1e-3 ) &&
+	  ( f->get_int_par( Function::intMaxIter ) == 7 ) ,
+	"parameters read back from the InvestmentFunction" );
+
  f->get_nested_Block( 0 )->unregister_Solver( &solver );
  delete ib;
  }
@@ -1722,20 +1845,21 @@ int main( void )
    test_component_mappings();
    test_variation_limits();
    #ifdef HAVE_MILPSOLVER
-    test_curvature();
-    test_meshed_line();
-    test_scaled_reactive();
-    test_scaled_zero_copies();
-    test_battery_two_assets();
-    test_scaled_conversion();
-    test_round_trip();
-    test_feasibility_cut();
-    test_compute_errors();
-    test_no_asset_milp();
-    test_unbounded();
-    test_remove_variables();
-    test_weight_changed();
-    test_global_pool();
+  test_curvature();
+  test_meshed_line();
+  test_scaled_reactive();
+  test_scaled_zero_copies();
+  test_battery_two_assets();
+  test_scaled_conversion();
+  test_round_trip();
+  test_feasibility_cut();
+  test_compute_errors();
+  test_no_asset_milp();
+  test_unbounded();
+  test_remove_variables();
+  test_weight_changed();
+  test_inner_bounds();
+  test_global_pool();
    #else
     std::cout << "no :MILPSolver in the build: the linearizations are not "
               << "checked" << std::endl;
