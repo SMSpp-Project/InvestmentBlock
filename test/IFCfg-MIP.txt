@@ -2,14 +2,16 @@
 # - - - - - - - - - - - - - - - IFCfg-MIP.txt - - - - - - - - - - - - - - - -
 #
 # The ComputeConfig of IFCfg.txt with the BlockSolverConfig of the inner
-# Block that keeps its integer Variable [see BSCfg-MIP.txt].
+# Block that keeps its integer Variable [see BSCfg-MIP.txt], and the same
+# for the copy of a unit [see UnitBCfg-MIP.txt]: only the extra
+# Configuration changes.
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-ComputeConfig # exact type of the Configuration object
+*IFCfg.txt +
 
-1  # f_diff == 1 ==> all non-provided parameters are not changed
+1  # f_diff == 1 ==> only the entries listed below are changed
 
 0  # number of integer parameters
 
@@ -42,12 +44,13 @@ ComputeConfig # exact type of the Configuration object
 # [none]
 
 # pointer to the "extra" Configuration: the BlockSolverConfig of the inner
-# Block of the InvestmentFunction
+# Block of the InvestmentFunction and the BlockConfig of its UCBlock
 SimpleConfiguration<std::map<std::string,Configuration*>>
 
-1  # the number of elements in the map
+2  # the number of elements in the map
 
 BlockSolverConfig  *BSCfg-MIP.txt
+UnitBlockConfig    *UnitBCfg-MIP.txt
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - END IFCfg-MIP.txt - - - - - - - - - - - - - - -

@@ -395,6 +395,20 @@ class InvestmentFunction : public C05Function , public Block {
  };  // end( int_par_type_InvestmentF )
 
 /*--------------------------------------------------------------------------*/
+ /// public enum for the double algorithmic parameters
+ /** InvestmentFunction has no double parameter in addition to those of
+  * C05Function: dblLastParInvestmentF is the first index that is a
+  * parameter of the Solver of the inner Block [see set_par()], and the
+  * first one that derived classes can use. */
+
+ enum dbl_par_type_InvestmentF {
+
+  dblLastParInvestmentF = dblLastParC05F
+  ///< first allowed new double parameter for derived classes
+
+ };  // end( dbl_par_type_InvestmentF )
+
+/*--------------------------------------------------------------------------*/
  /// public enum for the possible types of events
  /** This enum defines additional types of events that InvestmentFunction can
   * manage. */
@@ -665,47 +679,56 @@ class InvestmentFunction : public C05Function , public Block {
   * - "BlockSolverConfig": a pointer to a BlockSolverConfig to be applied to
   *    the inner Block of this InvestmentFunction.
   *
-  * - "UnitBlockSolverConfig": a pointer to the BlockSolverConfig of the
-  *    copy of a unit with no copies, which the derivative with respect to the
-  *    number of copies solves alone [see
-  *    UCBlock::get_replicate_linearization()]. This InvestmentFunction does
-  *    not use it: it gives a clone of it to every UCBlock of the inner
-  *    Block, as the extra Configuration of its BlockConfig, where the
-  *    UCBlock reads it. The Solver is applied to an AbstractBlock that holds
-  *    the copy as its sub-Block, hence it has to handle a Block with
-  *    sub-Block (e.g., a :MILPSolver), and it has to solve the copy as the
-  *    unit is solved in the inner Block (e.g., its continuous relaxation, if
-  *    that is what the inner Block is solved for). If it is not given, the
-  *    "BlockSolverConfig" given with it, if any, is given in its place, i.e.,
-  *    the unit is solved by the same Solver, with the same parameters, that
-  *    solves the inner Block.
+  * - "UnitBlockConfig": a pointer to a BlockConfig to be applied, as it
+  *    is, to every piece of the inner Block [see find_pieces()], i.e., to
+  *    every UCBlock that carries the investment. Its extra Configuration is
+  *    the BlockSolverConfig of the copy of a unit with no copies, which the
+  *    derivative with respect to the number of copies solves alone [see
+  *    UCBlock::get_replicate_linearization()]: the Solver is applied to an
+  *    AbstractBlock that holds the copy as its sub-Block, hence it has to
+  *    handle a Block with sub-Block (e.g., a :MILPSolver), and it has to
+  *    solve the copy as the unit is solved in the inner Block (e.g., its
+  *    continuous relaxation, if that is what the inner Block is solved
+  *    for). Without it, the derivative with respect to the number of copies
+  *    of a unit with no copies throws.
   *
   * If a key that is not any of the above is provided, an exception is
   * thrown. No pointer is kept by the InvestmentFunction, which keeps a clone
   * of what it needs, so the caller can (and is responsible to) delete any
   * pointer provided.
   *
+  * The parameters of the InvestmentFunction itself are set last, as in
+  * LagBFunction, once the BlockSolverConfig has given the inner Block its
+  * Solver: those that belong to the Solver of the inner Block [see
+  * set_par()] are kept and given to it by compute(), so that they reach a
+  * Solver that comes after them, or that replaces the one they were given
+  * with.
+  *
   * If the given pointer to the ComputeConfig is nullptr, then the
   * Configuration of the InvestmentFunction is reset to its default. This
   * means that
   *
   *  (1) all parameters of the InvestmentFunction are reset to their default
-  *      values;
+  *      values, and those it keeps for the Solver of the inner Block are
+  *      forgotten, which leaves that Solver with the parameters its
+  *      BlockSolverConfig gives it;
   *
-  *  (2) the inner Block (if any) is configured to its default configuration;
+  *  (2) the inner Block (if any) is configured to its default configuration,
+  *      its pieces included;
   *
   *  (3) the Solver of the inner Block (and their sub-Block, recursively) are
   *      unregistered and deleted.
   *
   * If the given pointer to the ComputeConfig is not nullptr but its extra
-  * Configuration is nullptr, then (2) and (3) above are performed. If the
-  * pointer to the BlockConfig (if provided) in the extra Configuration is
-  * nullptr, then (2) above is performed. If the pointer to the
-  * BlockSolverConfig (if provided) in the extra Configuration is nullptr,
-  * then (3) above is performed, and the BlockSolverConfig given with
-  * "UnitBlockSolverConfig" is taken back from the UCBlock as well. If the
-  * pointer to the "UnitBlockSolverConfig" (if provided) is nullptr, only the
-  * latter is done.
+  * Configuration is nullptr, then (2) and (3) above are performed, unless
+  * the ComputeConfig is a differential one. If the pointer to the
+  * BlockConfig (if provided) in the extra Configuration is nullptr, then (2)
+  * above is performed. If the pointer to the BlockSolverConfig (if
+  * provided) in the extra Configuration is nullptr, then (3) above is
+  * performed. If the pointer to the "UnitBlockConfig" (if provided) is
+  * nullptr, every piece of the inner Block is configured to its default
+  * configuration. In a differential ComputeConfig a nullptr changes
+  * nothing.
   *
   * @param scfg a pointer to a ComputeConfig. */
 
@@ -796,6 +819,9 @@ class InvestmentFunction : public C05Function , public Block {
  using C05Function::get_int_par;
  using C05Function::get_dbl_par;
  using C05Function::get_str_par;
+ using C05Function::get_vint_par;
+ using C05Function::get_vdbl_par;
+ using C05Function::get_vstr_par;
 
  /// set a given integer (int) numerical parameter
  /** Set a given integer (int) numerical parameter. InvestmentFunction takes
@@ -811,11 +837,20 @@ class InvestmentFunction : public C05Function , public Block {
   *                             value is 1, which means that linearizations
   *                             are computed.
   *
-  * - #intMaxIter, which is given to the Solver of the inner Block as its
-  *   Solver::intMaxIter, as BendersBFunction does, and ignored before the
-  *   inner Block has a Solver [see set_par( idx_type , double )].
-  *
-  * Any other parameter is handled by the C05Function.
+  * The others are parameters of the Solver of the inner Block, as in
+  * LagBFunction: those of ThinComputeInterface (#intMaxIter, #intMaxThread,
+  * #intEverykIt) under their own name, #intLPMaxSz as the
+  * CDASolver::intMaxDSol of the Solver, as in BendersBFunction, and each
+  * index >= #intLastParInvestmentF as the parameter of the Solver with
+  * index Solver::intLastAlgPar plus the difference, i.e., those that the
+  * :Solver adds to the ones of Solver [see int_par_str2idx()]. They are
+  * kept in a ComputeConfig that compute() gives to the Solver before
+  * solving the inner Block, the whole of it when the Solver is a new one
+  * (hence a parameter given before the Solver is there, or before it is
+  * replaced by another BlockSolverConfig, is not lost), and only when
+  * something has changed otherwise [see set_ComputeConfig()]. A parameter
+  * of the :Solver itself can only be given once the Solver is there, as
+  * its index says nothing without it.
   *
   * @param par The parameter to be set.
   *
@@ -826,307 +861,168 @@ class InvestmentFunction : public C05Function , public Block {
 /*--------------------------------------------------------------------------*/
  /// set a given float (double) numerical parameter
  /** Set a given float (double) numerical parameter. InvestmentFunction takes
-  * care of the following parameters. Any other parameter is handled by the
-  * C05Function.
+  * care of the following parameters:
   *
   * - #dblAAccMlt
-  *
-  * - #dblMaxTime and #dblRelAcc, which are given to the Solver of the inner
-  *   Block as its Solver::dblMaxTime and Solver::dblRelAcc, as
-  *   BendersBFunction does: they are those a Solver minimizing this
-  *   InvestmentFunction asks at each call to compute(). Before the inner
-  *   Block has a Solver they are ignored, since the BlockSolverConfig that
-  *   gives it one comes with its own.
-  *
-  * - #dblRAccLin and #dblAAccLin, given in the same way as the
-  *   CDASolver::dblRAccDSol and CDASolver::dblAAccDSol of the Solver, as
-  *   BendersBFunction does: the linearization comes from the dual solution.
   *
   * - #dblAbsAcc, #dblUpCutOff and #dblLwCutOff, in the units of the value
   *   w ( v + l ): each compute() gives the Solver a cutoff c as c / w - l and
   *   the accuracy a as a / w, as LagBFunction does, none of them if w <= 0.
+  *   A cutoff set to NaN is no cutoff, i.e., + INF for #dblUpCutOff and
+  *   - INF for #dblLwCutOff, which the Solver is given as such.
+  *
+  * The others are parameters of the Solver of the inner Block, given to it
+  * as those of set_par( idx_type , int ) are: those of ThinComputeInterface
+  * (#dblMaxTime, #dblEveryTTm) under their own name, #dblRelAcc as the
+  * Solver::dblRelAcc of the Solver and #dblRAccLin and #dblAAccLin as its
+  * CDASolver::dblRAccDSol and CDASolver::dblAAccDSol, as in
+  * BendersBFunction, since the linearization comes from the dual solution,
+  * and each index >= #dblLastParInvestmentF as the parameter of the Solver
+  * with index Solver::dblLastAlgPar plus the difference.
   *
   * @param par The parameter to be set.
   *
   * @param value The value of the parameter. */
 
- void set_par( idx_type par , double value ) override
- {
-  switch( par ) {
-   case( dblAAccMlt ):
-    AAccMlt = value;
-    return;
-   case( dblAbsAcc ):
-    f_abs_acc = value;
-    return;
-   case( dblUpCutOff ):
-    f_up_cut = value;
-    return;
-   case( dblLwCutOff ):
-    f_lw_cut = value;
-    return;
-   }
-
-  if( auto solver = get_inner_solver() )
-   switch( par ) {
-    case( dblMaxTime ):
-     solver->set_par( Solver::dblMaxTime , value );
-     return;
-    case( dblRelAcc ):
-     solver->set_par( Solver::dblRelAcc , value );
-     return;
-    case( dblRAccLin ):
-     solver->set_par( CDASolver::dblRAccDSol , value );
-     return;
-    case( dblAAccLin ):
-     solver->set_par( CDASolver::dblAAccDSol , value );
-     return;
-    }
-
-  C05Function::set_par( par , value );
-  }
+ void set_par( idx_type par , double value ) override;
 
 /*--------------------------------------------------------------------------*/
  /// set a given string parameter
- /** Set a given string parameter. InvestmentFunction takes care of the
-  * following parameters. Any other parameter is handled by the C05Function.
-  *
-  * - #strOutputFilename
+ /** Set a given string parameter. InvestmentFunction takes care of
+  * #strOutputFilename; each index >= #strLastParInvestmentF is a parameter
+  * of the Solver of the inner Block, as in set_par( idx_type , int ), and
+  * any other parameter is handled by the C05Function.
   *
   * @param par The parameter to be set.
   *
   * @param value The value of the parameter. */
 
- void set_par( idx_type par , std::string && value ) override
- {
-  switch( par ) {
-   case( strOutputFilename ):
-    f_output_filename = std::move( value );
-    return;
-   }
+ void set_par( idx_type par , std::string && value ) override;
 
-  C05Function::set_par( par , value );
-  }
+/*--------------------------------------------------------------------------*/
+ /// set a given vector-of-int parameter
+ /** InvestmentFunction has no vector-of-int parameter, and nor has
+  * C05Function: each index >= C05Function::vintLastParC05F is a parameter
+  * of the Solver of the inner Block, as in set_par( idx_type , int ). */
+
+ void set_par( idx_type par , std::vector< int > && value ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// set a given vector-of-double parameter
+ /** As set_par( idx_type , std::vector< int > && ), for vectors of double.
+  */
+
+ void set_par( idx_type par , std::vector< double > && value ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// set a given vector-of-string parameter
+ /** As set_par( idx_type , std::vector< int > && ), for vectors of string.
+  */
+
+ void set_par( idx_type par , std::vector< std::string > && value )
+  override;
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
 /*--------------------------------------------------------------------------*/
 /** @name Handling the parameters of the InvestmentFunction
+ *
+ * The parameters of the Solver of the inner Block are read and written as
+ * if they were those of the InvestmentFunction [see set_par()]: by name,
+ * those of the :Solver that the Solver class does not have, and that are
+ * not those of C05Function, are found among those of the Solver, and their
+ * indices are translated as set_par() says; by index, a parameter given to
+ * the InvestmentFunction is the value it was given, and one that has not
+ * been given is that of the Solver, or the default without a Solver.
  *  @{ */
 
- /// get the number of int parameters
- /** Get the number of int parameters.
-  *
-  * @return The number of int parameters.
-  */
+ [[nodiscard]] idx_type get_num_int_par( void ) const override;
 
- [[nodiscard]] idx_type get_num_int_par( void ) const override {
-  return( intLastParInvestmentF );
-  }
+ [[nodiscard]] idx_type get_num_dbl_par( void ) const override;
 
-/*--------------------------------------------------------------------------*/
- /// get the number of string parameters
- /** Get the number of string parameters.
-  *
-  * @return The number of string parameters.
-  */
+ [[nodiscard]] idx_type get_num_str_par( void ) const override;
 
- idx_type get_num_str_par( void ) const override {
-  return( idx_type( strLastParInvestmentF ) );
-  }
+ [[nodiscard]] idx_type get_num_vint_par( void ) const override;
 
-/*--------------------------------------------------------------------------*/
- /// get a specific integer (int) numerical parameter
- /** Get a specific integer (int) numerical parameter. InvestmentFunction
-  * takes care of the following parameters:
-  *
-  * - #intGPMaxSz
-  *
-  * - #intComputeLinearization
-  *
-  * - #intMaxIter, which is that of the Solver of the inner Block, if it has
-  *   one [see set_par()]
-  *
-  * Any other parameter is handled by the C05Function.
-  *
-  * @param par The parameter whose value is desired.
-  *
-  * @return The value of the required parameter. */
+ [[nodiscard]] idx_type get_num_vdbl_par( void ) const override;
 
- [[nodiscard]] int get_int_par( idx_type par ) const override {
-  switch( par ) {
-   case( intGPMaxSz ):              return( global_pool.size() );
-   case( intComputeLinearization ): return( f_compute_linearization );
-   case( intMaxIter ):
-    if( auto solver = get_inner_solver() )
-     return( solver->get_int_par( Solver::intMaxIter ) );
-   }
-
-  return( C05Function::get_int_par( par ) );
-  }
-
-/*--------------------------------------------------------------------------*/
- /// get a specific float (double) numerical parameter
- /** Get a specific float (double) numerical parameter. InvestmentFunction
-  * takes care of the following parameters:
-  *
-  * - #dblAAccMlt
-  *
-  * - #dblMaxTime, #dblRelAcc, #dblRAccLin and #dblAAccLin, which are those
-  *   of the Solver of the inner Block, if it has one [see set_par()]
-  *
-  * - #dblAbsAcc, #dblUpCutOff and #dblLwCutOff, in the units of this
-  *   InvestmentFunction, once set [see set_par()]
-  *
-  * Any other parameter is handled by the C05Function.
-  *
-  * @param par The parameter whose value is desired.
-  *
-  * @return The value of the required parameter. */
-
- [[nodiscard]] double get_dbl_par( idx_type par ) const override
- {
-  if( par == dblAAccMlt )
-   return( AAccMlt );
-
-  if( ( par == dblAbsAcc ) && ( ! std::isnan( f_abs_acc ) ) )
-   return( f_abs_acc );
-  if( ( par == dblUpCutOff ) && ( ! std::isnan( f_up_cut ) ) )
-   return( f_up_cut );
-  if( ( par == dblLwCutOff ) && ( ! std::isnan( f_lw_cut ) ) )
-   return( f_lw_cut );
-
-  if( auto solver = get_inner_solver() )
-   switch( par ) {
-    case( dblMaxTime ):
-     return( solver->get_dbl_par( Solver::dblMaxTime ) );
-    case( dblRelAcc ):
-     return( solver->get_dbl_par( Solver::dblRelAcc ) );
-    case( dblRAccLin ):
-     return( solver->get_dbl_par( CDASolver::dblRAccDSol ) );
-    case( dblAAccLin ):
-     return( solver->get_dbl_par( CDASolver::dblAAccDSol ) );
-    }
-
-  return( C05Function::get_dbl_par( par ) );
-  }
-
-/*--------------------------------------------------------------------------*/
- /// get a specific string numerical parameter
- /** Get a specific string numerical parameter. Please see the
-  * #str_par_type_InvestmentF and #str_par_type_C05F enumerations for a
-  * detailed explanation of the possible parameters.
-  *
-  * @param par The parameter whose value is desired.
-  *
-  * @return The value of the given parameter. */
-
- const std::string & get_str_par( const idx_type par ) const override
- {
-  switch( par ) {
-   case( strOutputFilename ): return( f_output_filename );
-   }
-
-  return( C05Function::get_str_par( par ) );
-  }
+ [[nodiscard]] idx_type get_num_vstr_par( void ) const override;
 
 /*--------------------------------------------------------------------------*/
 
- [[nodiscard]] int get_dflt_int_par( idx_type par ) const override
- {
-  if( par == intComputeLinearization )
-   return( 1 );
+ [[nodiscard]] int get_int_par( idx_type par ) const override;
 
-  return( C05Function::get_dflt_int_par( par ) );
-  }
+ [[nodiscard]] double get_dbl_par( idx_type par ) const override;
+
+ [[nodiscard]] const std::string & get_str_par( idx_type par )
+  const override;
+
+ [[nodiscard]] const std::vector< int > & get_vint_par( idx_type par )
+  const override;
+
+ [[nodiscard]] const std::vector< double > & get_vdbl_par( idx_type par )
+  const override;
+
+ [[nodiscard]] const std::vector< std::string > & get_vstr_par(
+                                            idx_type par ) const override;
 
 /*--------------------------------------------------------------------------*/
- /// get the default value of a string parameter
- /** Get the default value of the string parameter with given index. Please
-  * see #str_par_type_InvestmentF and #str_par_type_C05F enumerations for a
-  * detailed explanation of the possible parameters.
-  *
-  * @param par The parameter whose default value is desired.
-  *
-  * @return The default value of the given parameter. */
 
- [[nodiscard]] const std::string & get_dflt_str_par( const idx_type par )
-  const override
- {
-  static const std::vector< std::string > default_values = { "" };
+ [[nodiscard]] int get_dflt_int_par( idx_type par ) const override;
 
-  if( par >= str_par_type_C05F::strLastParC05F &&
-      par < str_par_type_InvestmentF::strLastParInvestmentF )
-   return( default_values[ par - str_par_type_C05F::strLastParC05F ] );
+ [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override;
 
-  return( C05Function::get_dflt_str_par( par ) );
-  }
+ [[nodiscard]] const std::string & get_dflt_str_par( idx_type par )
+  const override;
+
+ [[nodiscard]] const std::vector< int > & get_dflt_vint_par( idx_type par )
+  const override;
+
+ [[nodiscard]] const std::vector< double > & get_dflt_vdbl_par(
+                                            idx_type par ) const override;
+
+ [[nodiscard]] const std::vector< std::string > & get_dflt_vstr_par(
+                                            idx_type par ) const override;
 
 /*--------------------------------------------------------------------------*/
 
  [[nodiscard]] idx_type int_par_str2idx( const std::string & name )
-  const override
- {
-  if( name == "intComputeLinearization" )
-   return( intComputeLinearization );
+  const override;
 
-  return( C05Function::int_par_str2idx( name ) );
-  }
-
-/*--------------------------------------------------------------------------*/
- /// returns the index of the string parameter with given string name
- /** This method takes a string, which is assumed to be the name of a string
-  * parameter, and returns its index, i.e., the integer value that can be
-  * used in [set/get]_par() to set/get it.
-  *
-  * @param name The name of the parameter.
-  *
-  * @return The index of the parameter with the given \p name. */
+ [[nodiscard]] idx_type dbl_par_str2idx( const std::string & name )
+  const override;
 
  [[nodiscard]] idx_type str_par_str2idx( const std::string & name )
-  const override
- {
-  if( name == "strOutputFilename" )
-   return( strOutputFilename );
+  const override;
 
-  return( C05Function::str_par_str2idx( name ) );
-  }
+ [[nodiscard]] idx_type vint_par_str2idx( const std::string & name )
+  const override;
+
+ [[nodiscard]] idx_type vdbl_par_str2idx( const std::string & name )
+  const override;
+
+ [[nodiscard]] idx_type vstr_par_str2idx( const std::string & name )
+  const override;
 
 /*--------------------------------------------------------------------------*/
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
-  const override
- {
-  static const std::vector< std::string > pars = {
-                                                 "intComputeLinearization" };
+  const override;
 
-  if( ( idx >= intComputeLinearization ) && ( idx < intLastParInvestmentF ) )
-   return( pars[ idx - intComputeLinearization ] );
+ [[nodiscard]] const std::string & dbl_par_idx2str( idx_type idx )
+  const override;
 
-  return( C05Function::int_par_idx2str( idx ) );
-  }
+ [[nodiscard]] const std::string & str_par_idx2str( idx_type idx )
+  const override;
 
-/*--------------------------------------------------------------------------*/
+ [[nodiscard]] const std::string & vint_par_idx2str( idx_type idx )
+  const override;
 
- /// returns the string name of the string parameter with given index
- /** This method takes a string parameter index, i.e., the integer value that
-  * can be used in [set/get]_par() [see above] to set/get it, and returns its
-  * "string name".
-  *
-  * @param idx The index of the parameter.
-  *
-  * @return The name of the parameter with the given index \p idx. */
+ [[nodiscard]] const std::string & vdbl_par_idx2str( idx_type idx )
+  const override;
 
- const std::string & str_par_idx2str( const idx_type idx ) const override
- {
-  static const std::vector< std::string > parameter_names = {
-                                                "strOutputFilename" };
-  if( ( idx >= str_par_type_C05F::strLastParC05F ) &&
-      ( idx < str_par_type_InvestmentF::strLastParInvestmentF ) )
-   return( parameter_names[ idx - str_par_type_C05F::strLastParC05F ] );
-
-  return( C05Function::str_par_idx2str( idx ) );
-  }
+ [[nodiscard]] const std::string & vstr_par_idx2str( idx_type idx )
+  const override;
 
 /** @} ---------------------------------------------------------------------*/
 /*-------- METHODS FOR HANDLING THE State OF THE InvestmentFunction --------*/
@@ -1307,10 +1203,9 @@ class InvestmentFunction : public C05Function , public Block {
   * @param i the index of the Variable to be removed. It must be an integer
   *        between 0 and get_num_active_var() - 1.
   *
-  * @param issueMod decides if and how the C05FunctionModVarsRngd (since a
-  *        InvestmentFunction is strongly quasi-additive, and with
-  *        shift() == 0 as expected) is issued, as described in
-  *        Observer::make_par(). */
+  * @param issueMod decides if and how the C05FunctionModVarsRngd is
+  *        issued, as described in Observer::make_par(); its shift() is the
+  *        one remove_actives() gives. */
 
  void remove_variable( Index i , ModParam issueMod = eModBlck )
   override final;
@@ -1322,10 +1217,9 @@ class InvestmentFunction : public C05Function , public Block {
   * @param range contains the indices of the Variable to be deleted
   *        (hence, range.second <= get_num_active_var());
   *
-  * @param issueMod decides if and how the C05FunctionModVarsRngd (since a
-  *        InvestmentFunction is strongly quasi-additive, and with
-  *        shift() == 0 as expected) is issued, as described in
-  *        Observer::make_par(). */
+  * @param issueMod decides if and how the C05FunctionModVarsRngd is
+  *        issued, as described in Observer::make_par(); its shift() is the
+  *        one remove_actives() gives. */
 
  void remove_variables( Range range , ModParam issueMod = eModBlck )
   override final;
@@ -1343,9 +1237,9 @@ class InvestmentFunction : public C05Function , public Block {
   *        increasing sense (otherwise this is done inside the method, which
   *        is why \p indices is not const).
   *
-  * @param issueMod decides if and how the C05FunctionModVars (with f_shift ==
-  *        0, since an InvestmentFunction is strongly quasi-additive) is
-  *        issued, as described in Observer::make_par(). */
+  * @param issueMod decides if and how the C05FunctionModVars is issued, as
+  *        described in Observer::make_par(); its shift() is the one
+  *        remove_actives() gives. */
 
  void remove_variables( Subset && indices , bool ordered = false ,
                         ModParam issueMod = eModBlck ) override final;
@@ -1364,6 +1258,10 @@ class InvestmentFunction : public C05Function , public Block {
   * If \p avi is empty (the default) the mapping is the identity: asset i uses
   * the i-th active variable.
   *
+  * The function changes with the mapping: the FunctionMod with shift()
+  * == NaN is issued [see send_nuclear_modification()], the global pool is
+  * emptied and the next compute() solves the inner Block again.
+  *
   * @param avi one entry per asset, each the index of its variable among the
   *        active ones. */
 
@@ -1380,6 +1278,9 @@ class InvestmentFunction : public C05Function , public Block {
                   "set_asset_variable_indices: variable index" );
    }
   v_asset_var_index = std::move( avi );
+
+  // the function is another one [see send_nuclear_modification()]
+  send_nuclear_modification();
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1396,6 +1297,9 @@ class InvestmentFunction : public C05Function , public Block {
   *
   * A variable baseline cannot be combined with the InstalledQuantity datum in
   * the same InvestmentFunction (ambiguous: which "before"?): it throws.
+  *
+  * As for set_asset_variable_indices(), the FunctionMod with shift() ==
+  * NaN is issued.
   *
   * @param bvi one entry per asset, each the index of its baseline variable
   *        among the active ones. */
@@ -1415,6 +1319,9 @@ class InvestmentFunction : public C05Function , public Block {
      "baseline cannot be combined with InstalledQuantity" ) );
    }
   v_asset_baseline_var_index = std::move( bvi );
+
+  // the function is another one [see send_nuclear_modification()]
+  send_nuclear_modification();
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1469,6 +1376,9 @@ class InvestmentFunction : public C05Function , public Block {
   * wherever the mapping puts it. \p lb and \p ub have one entry per
   * constraint (per row of \p A).
   *
+  * The domain changes with them: the FunctionMod with shift() == NaN is
+  * issued, and the global pool, with its vertical linearizations, emptied.
+  *
   * @param A coefficient matrix: one row per constraint, one column per asset.
   * @param lb lower bounds, one per constraint.
   * @param ub upper bounds, one per constraint. */
@@ -1490,6 +1400,9 @@ class InvestmentFunction : public C05Function , public Block {
   v_A = std::move( A );
   v_constraints_lower_bound = std::move( lb );
   v_constraints_upper_bound = std::move( ub );
+
+  // the domain is another one, and so are its vertical linearizations
+  send_nuclear_modification();
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1504,7 +1417,10 @@ class InvestmentFunction : public C05Function , public Block {
   *
   * It is the programmatic counterpart of reading the MaxInvestment and
   * MaxDisinvestment netCDF fields. Each vector is either empty, meaning +
-  * INF for every asset, or has one entry per asset, each >= 0.
+  * INF for every asset, or has one entry per asset, each >= 0. Since the
+  * function does not change, no Modification is issued; the rows of the
+  * InvestmentBlock are not changed either, hence this is meant to be
+  * called before they are generated.
   *
   * @param max_inv the most each asset may grow over its baseline.
   * @param max_dis the most each asset may shrink below its baseline. */
@@ -1697,6 +1613,14 @@ class InvestmentFunction : public C05Function , public Block {
  *  @{ */
 
  /// compute the InvestmentFunction
+ /** Writes the investment in the inner Block, if \p changedvars or if it
+  * has not been written since the inner Block changed, gives its Solver the
+  * parameters kept for it [see set_par()] and solves it. With \p
+  * changedvars false and nothing changed since the last solve (the inner
+  * Block, its Solver and the parameters of the latter), the status of the
+  * last solve is returned without solving again, but only if it is a final
+  * one (kOK, kUnbounded or kInfeasible): after a stop on a limit or an
+  * error the Solver is asked again, as it is in BendersBFunction. */
 
  int compute( bool changedvars = true ) override;
 
@@ -1764,7 +1688,15 @@ class InvestmentFunction : public C05Function , public Block {
   * convexity of the operational cost \f$ Q \f$ is also needed, which holds
   * if the inner Block is solved as a convex problem (e.g., its continuous
   * relaxation, or its Lagrangian Dual) and cannot be checked here [see the
-  * class comments]. */
+  * class comments]: the answer is what the Solver of the
+  * InvestmentFunction is told, and the linearizations are cuts (i.e., below
+  * the function everywhere) only if \f$ Q \f$ is convex too. It is not
+  * when the inner Block is a mixed-integer problem solved as such (whose
+  * value function is not convex, but whose Solver gives no dual values, so
+  * that compute() gives no linearization), and when a kappa constant
+  * enters the Constraint of a component of a LagrangianDualSolver whose
+  * Solver solves it as a mixed-integer problem (the Lagrangian Dual is then
+  * not convex in the kappa). */
 
  bool is_convex( void ) override;
 
@@ -1894,6 +1826,51 @@ class InvestmentFunction : public C05Function , public Block {
   override final;
 
 /*--------------------------------------------------------------------------*/
+ /// sets a global lower bound on the value of the InvestmentFunction
+ /** Sets a value that the InvestmentFunction is known to be not below at
+  * any point, e.g., the minimum of the cost of the investment over the
+  * bounds of the active Variable when the operational cost is
+  * nonnegative; it is not checked, and it is returned as it is by
+  * get_global_lower_bound(), as in BendersBFunction. The default
+  * - Inf< FunctionValue >() means that none is known. */
+
+ void set_global_lower_bound( FunctionValue lb ) { f_global_LB = lb; }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns the global lower bound given by set_global_lower_bound()
+
+ FunctionValue get_global_lower_bound( void ) override {
+  return( f_global_LB );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// sets the phase one that gives the vertical linearizations
+ /** Sets a C05Function \p f1 with the same active Variable as this one, in
+  * the same order, whose value is nonnegative everywhere and zero exactly
+  * where the inner Block of this InvestmentFunction is feasible, e.g., an
+  * InvestmentFunction with no cost of the investment whose inner Block is
+  * a copy of this one with the Constraint relaxed by nonnegative slacks and
+  * an Objective minimizing their weighted sum, solved as a convex problem.
+  *
+  * When the inner Block is infeasible and its Solver gives no unbounded
+  * dual direction (as a LagrangianDualSolver whose components are solved
+  * by Solver that give none, or a Solver of convex QPs), or one out of
+  * which no cut can be read, \p f1 is computed at the current point and its
+  * diagonal linearization \f$ \alpha + g^\top x \f$, if it is positive
+  * there, gives the vertical linearization \f$ \alpha + g^\top x \le 0
+  * \f$: since \p f1 is convex and zero where the inner Block is feasible,
+  * no such point violates it. This is the phase one of BendersBFunction
+  * [see BendersBFunction::set_phase_one()], which reads it off the duals of
+  * a copy of its own inner Block, while here the linearization of \p f1 is
+  * already in the active Variable.
+  *
+  * \p f1 is not owned by this InvestmentFunction, it has to have what it
+  * needs to be computed and it must outlive this InvestmentFunction;
+  * nullptr, the default, means no phase one. */
+
+ void set_phase_one( C05Function * f1 );
+
+/*--------------------------------------------------------------------------*/
  /// returns a pointer to the Solver attached to the i-th sub-Block (if any)
  /** This method returns a pointer to the Solver attached to the i-th
   * sub-Block of this InvestmentFunction. The template parameter \p T
@@ -2012,14 +1989,43 @@ class InvestmentFunction : public C05Function , public Block {
   * when the inner Block is released, replaced or destroyed. Empty if the
   * inner Block has not been BlockSolverConfig-ured. */
 
- bool f_unit_BSC_given = false;
- ///< true if a "UnitBlockSolverConfig" was given to the UCBlock
-
  bool f_blocks_are_updated = false;
  ///< indicates whether the sub-Blocks are updated
 
  int f_solver_status = 0;
  ///< the most recent status returned by the Solver of the sub-Block
+
+ bool f_solver_changed = true;
+ ///< whether the inner Block or its Solver changed since the last solve
+ /**< Set by any Modification of the inner Block that is not ignored and by
+  * a new ComputeConfig; compute( false ) returns the status of the last
+  * solve without solving again only if this is false, the Solver is the
+  * same [see f_last_solver], no parameter of it has changed [see f_CC] and
+  * the status is final [see compute()]. */
+
+ CDASolver * f_last_solver = nullptr;
+ ///< the Solver of the inner Block at the last solve, nullptr if none
+
+ ComputeConfig f_CC;
+ ///< the parameters given to the Solver of the inner Block
+ /**< A differential ComputeConfig with all the parameters of the Solver of
+  * the inner Block that this InvestmentFunction has been given [see
+  * set_par()], and the accuracy and the cutoffs in the units of the Solver:
+  * compute() gives it to the Solver whenever it has changed [see
+  * f_CC_changed] or the Solver is a new one, as LagBFunction does. A reset
+  * of the parameters [see set_ComputeConfig()] empties it. */
+
+ bool f_CC_changed = false;
+ ///< whether f_CC has changed since it was last given to the Solver
+
+ bool f_reset = false;
+ ///< the parameters are being reset: those of the Solver are not kept
+
+ FunctionValue f_global_LB = - Inf< FunctionValue >();
+ ///< the global lower bound given by set_global_lower_bound()
+
+ C05Function * f_phase_one = nullptr;
+ ///< the phase one given by set_phase_one()
 
  bool f_diagonal_linearization_required = false;
  ///< indicates whether a diagonal linearization is required
@@ -2443,6 +2449,24 @@ class InvestmentFunction : public C05Function , public Block {
    }
 
 /*--------------------------------------------------------------------------*/
+  /// moves the constants of the diagonal linearizations by \p shift
+  /** Adds \p shift to the constant of every diagonal linearization, which
+   * is what a function moved by \p shift everywhere asks of them, and
+   * returns their names; the vertical ones, which say where the function
+   * is finite, are left as they are. */
+
+  Subset shift_diagonal( FunctionValue shift ) {
+   Subset names;
+   for( Index i = 0 ; i < size() ; ++i )
+    if( is_diagonal[ i ] && ( ! std::isnan( linearization_constants[ i ] ) ) )
+     {
+     linearization_constants[ i ] += shift;
+     names.push_back( i );
+     }
+   return( names );
+   }
+
+/*--------------------------------------------------------------------------*/
 
   void set_important_linearization( LinearCombination && coefficients ) {
    important_linearization_lin_comb = std::move( coefficients );
@@ -2709,16 +2733,16 @@ class InvestmentFunction : public C05Function , public Block {
  void set_default_inner_Block_BlockSolverConfig();
 
 /*--------------------------------------------------------------------------*/
- /// gives \p bsc to every UCBlock of the inner Block, or takes it back
- /** Gives a clone of \p bsc to every UCBlock of the inner Block as the
-  * extra Configuration of its BlockConfig, which is where
-  * UCBlock::get_replicate_linearization() reads the BlockSolverConfig of the
-  * copy of a unit with no copies. If \p bsc is nullptr, what was given is
-  * taken back by giving each UCBlock an empty BlockSolverConfig, which it
-  * reads as none: nothing is done if nothing was given. A UCBlock that is not
-  * there is an error when something is given, and is skipped otherwise. */
+ /// applies \p bc to every piece of the inner Block, or resets them
+ /** Applies \p bc, as it is, to every piece of the inner Block [see
+  * get_piece()], i.e., to every UCBlock that carries the investment, where
+  * UCBlock::get_replicate_linearization() reads the BlockSolverConfig of
+  * the copy of a unit with no copies in the extra Configuration of the
+  * BlockConfig. If \p bc is nullptr, each piece is configured to its
+  * default configuration, by a cleared BlockConfig. A piece that is not
+  * there is an error when \p bc is given, and is skipped otherwise. */
 
- void set_unit_BlockSolverConfig( const BlockSolverConfig * bsc );
+ void set_unit_BlockConfig( BlockConfig * bc );
 
 /*--------------------------------------------------------------------------*/
  /// remove the Solver that this InvestmentFunction registered in the Blocks
@@ -2751,9 +2775,20 @@ class InvestmentFunction : public C05Function , public Block {
   * v_asset_var_index], and all of its data with it, in every vector indexed
   * by asset; the Variable of the assets that stay, and their baselines, are
   * moved to their new positions. An asset that stays cannot lose its
-  * baseline: that is refused, before anything is changed. */
+  * baseline: that is refused, before anything is changed.
+  *
+  * Removing a Variable is fixing it to 0, as for any strongly
+  * quasi-additive Function: the investment in the assets that go is
+  * written as 0 in the inner Block, where it stays, and the returned shift
+  * is the value of the function without them minus its value with them at
+  * 0, i.e., minus w times the cost of their investment at 0, w the weight
+  * of the inner Block [see scale_diagonal_by_weight()]. The constants of
+  * the diagonal linearizations of the global pool move by the shift. If it
+  * is not known (an asset whose baseline is an active Variable that stays,
+  * so that its cost at 0 depends on it, or an investment that cannot be
+  * written) the shift is NaN, and the global pool is emptied. */
 
- void remove_actives( const Subset & removed );
+ FunctionValue remove_actives( const Subset & removed );
 
 /*--------------------------------------------------------------------------*/
  /// prepares the linearization for a new simulation
@@ -2988,6 +3023,104 @@ class InvestmentFunction : public C05Function , public Block {
   * have been added. */
 
  void issue_State_mods( bool was_empty );
+
+/*--------------------------------------------------------------------------*/
+ /// the index that a parameter has for the Solver of the inner Block
+ /** The index for the Solver of the inner Block of the int, double, string,
+  * vector-of-int, vector-of-double and vector-of-string parameter \p par
+  * of this InvestmentFunction, as set_par() says, or Inf< idx_type >() if
+  * it is not one of the Solver. */
+
+ static idx_type inner_int_par( idx_type par );
+ static idx_type inner_dbl_par( idx_type par );
+ static idx_type inner_str_par( idx_type par );
+ static idx_type inner_vint_par( idx_type par );
+ static idx_type inner_vdbl_par( idx_type par );
+ static idx_type inner_vstr_par( idx_type par );
+
+/*--------------------------------------------------------------------------*/
+ /// the name that a parameter has for the Solver of the inner Block
+ /** The name for the Solver of the inner Block of the parameter \p par of
+  * this InvestmentFunction, whose index for it is \p ipar [see
+  * inner_int_par()]: those of ThinComputeInterface and those that are
+  * mapped on a parameter of Solver or CDASolver have a name without the
+  * Solver, while one of the :Solver itself needs the Solver, and without
+  * it this throws std::invalid_argument. */
+
+ std::string inner_int_name( idx_type par , idx_type ipar ) const;
+ std::string inner_dbl_name( idx_type par , idx_type ipar ) const;
+ std::string inner_par_name( idx_type ipar , char type ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// keeps a parameter for the Solver of the inner Block [see f_CC]
+
+ template< class T >
+ void add_par( std::string && name , T && value ) {
+  if( f_CC.set_par( std::move( name ) , std::forward< T >( value ) ) )
+   f_CC_changed = true;
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// gives the Solver of the inner Block its parameters [see f_CC]
+ /** Adds to f_CC the accuracy and the cutoffs in the units of \p solver
+  * [see set_par( idx_type , double )], and gives f_CC to \p solver if it
+  * has changed or if \p solver is not the one of the last solve. */
+
+ void push_parameters( CDASolver * solver );
+
+/*--------------------------------------------------------------------------*/
+ /// adds to f_CC the accuracy and the cutoffs in the units of the Solver
+
+ void add_scaled_parameters( void );
+
+/*--------------------------------------------------------------------------*/
+ /// writes NaN as the dual value of every Constraint of the inner Block
+ /** Every Constraint of the inner Block, its sub-Blocks included, that is
+  * not relaxed gets NaN as its dual value, before the Solver of the inner
+  * Block is asked for its dual solution or its dual direction: a dual value
+  * that the Solver does not write (as a LagrangianDualSolver does with the
+  * Constraint of a component whose Solver gives no dual values) stays
+  * NaN, and a linearization that reads it is NaN, which
+  * add_asset_linearization() refuses, instead of being made of the dual
+  * values of another evaluation. */
+
+ void forget_inner_duals( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the vertical linearization of the phase one [see set_phase_one()]
+ /** Computes the phase one at the current point and, if its diagonal
+  * linearization is positive there, makes it the vertical linearization of
+  * this InvestmentFunction, setting f_has_farkas_linearization. */
+
+ void phase_one_cut( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the exact shift of the value for a Modification of the inner Block
+ /** The shift of the value of this InvestmentFunction for \p mod if it is
+  * known exactly, i.e., if \p mod is a FunctionMod with a finite shift()
+  * (say, a changed constant) of the Function of the Objective of a Block of
+  * the inner Block reached without passing through a Function: that
+  * shift() times the weights of the Objective of the Blocks on the way
+  * from there to the inner Block, both included [see get_constant_term()].
+  * NaN otherwise. */
+
+ FunctionValue exact_shift( const Modification & mod ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// writes a zero investment in the assets that go, and gives the shift
+ /** Writes 0 in the pieces of the inner Block as the investment of the
+  * assets in \p assets, ordered, whose active Variable are those in \p
+  * removed, and returns the shift of the value of the InvestmentFunction
+  * without them with respect to its value with them at 0 [see
+  * remove_actives()], or NaN if it is not known. */
+
+ FunctionValue zero_investment( const Subset & assets ,
+                                const Subset & removed );
+
+/*--------------------------------------------------------------------------*/
+ /// prints a message, one at a time when the components run in parallel
+
+ static void report( const std::string & message );
 
 /*--------------------------------------------------------------------------*/
 

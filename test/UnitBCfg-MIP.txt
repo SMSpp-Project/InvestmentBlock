@@ -1,0 +1,18 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - UnitBCfg-MIP.txt  - - - - - - - - - - - - - - -
+#
+# The BlockConfig of UnitBCfg.txt with the BlockSolverConfig that keeps
+# the integer Variable [see BSCfg-MIP.txt].
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*UnitBCfg.txt +
+
+1  # the number of slots that change
+
+extra  *BSCfg-MIP.txt
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - END UnitBCfg-MIP.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

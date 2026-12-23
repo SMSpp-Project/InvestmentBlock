@@ -5,7 +5,8 @@
 # OBlockConfig of the InvestmentBlock gives to its Objective [see
 # IBOCfg.txt]: every parameter keeps its value (the linearization is
 # computed by default), and the extra Configuration holds the
-# BlockSolverConfig of the inner Block [see BSCfg.txt].
+# BlockSolverConfig of the inner Block [see BSCfg.txt] and the BlockConfig
+# of its UCBlock, with the Solver of the copy of a unit [see UnitBCfg.txt].
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -45,12 +46,13 @@ ComputeConfig # exact type of the Configuration object
 # [none]
 
 # pointer to the "extra" Configuration: the BlockSolverConfig of the inner
-# Block of the InvestmentFunction
+# Block of the InvestmentFunction and the BlockConfig of its UCBlock
 SimpleConfiguration<std::map<std::string,Configuration*>>
 
-1  # the number of elements in the map
+2  # the number of elements in the map
 
 BlockSolverConfig  *BSCfg.txt
+UnitBlockConfig    *UnitBCfg.txt
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - END IFCfg.txt - - - - - - - - - - - - - - - -

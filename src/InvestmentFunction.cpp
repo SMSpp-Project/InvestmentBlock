@@ -18,6 +18,7 @@
 
 #include "BlockSolverConfig.h"
 #include "FRealObjective.h"
+#include "Modification.h"
 #include "Observer.h"
 #include "OneVarConstraint.h"
 #include "RBlockConfig.h"
@@ -31,6 +32,8 @@
 #include <cstdint>
 #include <functional>
 #include <fstream>
+#include <iostream>
+#include <mutex>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -65,6 +68,27 @@ class FlagGuard {
  bool & f_flag;
  const bool f_saved;
 };
+
+constexpr double NaN = std::numeric_limits< double >::quiet_NaN();
+
+// the lock of what the InvestmentFunction print and append to their files:
+// with the components of an InvestmentBlock computed in parallel, each line
+// and each record is written whole
+std::mutex & output_mutex( void ) {
+ static std::mutex m;
+ return( m );
+ }
+
+// the value of the parameter with the given name in a list of pairs, nullptr
+// if it is not there
+template< class T >
+const T * find_par( const std::vector< std::pair< std::string , T > > & pars ,
+                    const std::string & name ) {
+ for( const auto & [ n , v ] : pars )
+  if( n == name )
+   return( & v );
+ return( nullptr );
+ }
 
 }  // namespace
 
@@ -427,36 +451,30 @@ void InvestmentFunction::set_default_inner_Block_BlockConfig() {
 
 void InvestmentFunction::set_default_inner_Block_BlockSolverConfig() {
  unconfigure_inner_Block_Solver();
- set_unit_BlockSolverConfig( nullptr );
 }
 
 /*--------------------------------------------------------------------------*/
 
-void InvestmentFunction::set_unit_BlockSolverConfig
-( const BlockSolverConfig * bsc ) {
- if( ( ! bsc ) && ( ! f_unit_BSC_given ) )
-  return;
-
+void InvestmentFunction::set_unit_BlockConfig( BlockConfig * bc ) {
  for( Index i = 0 ; i < get_number_investment_sub_blocks() ; ++i ) {
   const auto piece = get_piece( i );
   if( ! piece ) {
-   if( ! bsc )
+   if( ! bc )
     continue;
-   throw( std::logic_error( "InvestmentFunction::set_unit_BlockSolverConfig: "
+   throw( std::logic_error( "InvestmentFunction::set_unit_BlockConfig: "
                             "the inner Block has no piece " +
                             std::to_string( i ) ) );
    }
 
-  // a differential BlockConfig with only the extra part: the other
-  // Configuration of the Block are left as they are
-  auto config = new BlockConfig( true );
-  config->f_extra_Configuration = bsc ? bsc->clone()
-                                      : new BlockSolverConfig();
-  config->apply( piece );
-  delete config;
+  if( bc )
+   bc->apply( piece );
+  else {
+   // the default configuration, as set_default_inner_Block_BlockConfig()
+   // does for the whole inner Block
+   BlockConfig reset( false );
+   reset.apply( piece );
+   }
   }
-
- f_unit_BSC_given = bsc != nullptr;
 }
 
 /*--------------------------------------------------------------------------*/
@@ -469,6 +487,10 @@ void InvestmentFunction::unconfigure_inner_Block_Solver() {
   }
 
  v_BSC.clear();
+
+ // a Solver registered later is a new one, even if it has the address of
+ // one deleted here [see push_parameters()]
+ f_last_solver = nullptr;
 }
 
 /*--------------------------------------------------------------------------*/
@@ -481,113 +503,138 @@ void InvestmentFunction::set_ComputeConfig( const ComputeConfig * scfg )
   throw( std::logic_error( "InvestmentFunction::set_ComputeConfig: "
                            "the inner Block is not present" ) );
 
- if( ! scfg ) {
-  // scfg is nullptr
-  ThinComputeInterface::set_ComputeConfig();
-  set_default_inner_Block_configuration();
-  return;
-  }
+ // the inner Block, its Solver and the parameters of the latter may all
+ // change here
+ f_solver_changed = true;
 
- if( ! scfg->f_extra_Configuration ) {
-  // scfg->f_extra_Configuration is nullptr
-  ThinComputeInterface::set_ComputeConfig( scfg );
-  if( ! scfg->diff() )
+ if( ( ! scfg ) || ( ! scfg->f_extra_Configuration ) ) {
+  if( ( ! scfg ) || ( ! scfg->diff() ) )
    set_default_inner_Block_configuration();
-  return;
   }
+ else {
+  auto config_map = dynamic_cast
+   < SimpleConfiguration< std::map< std::string , Configuration * > > * >
+   ( scfg->f_extra_Configuration );
 
- auto config_map = dynamic_cast
-  < SimpleConfiguration< std::map< std::string , Configuration * > > * >
-  ( scfg->f_extra_Configuration );
+  if( ! config_map )
+   // An invalid extra Configuration has been provided
+   throw( std::invalid_argument( "InvestmentFunction::set_ComputeConfig: "
+                                 "invalid extra_Configuration" ) );
 
- if( ! config_map )
-  // An invalid extra Configuration has been provided
-  throw( std::invalid_argument( "InvestmentFunction::set_ComputeConfig: "
-                                "invalid extra_Configuration" ) );
-
- ThinComputeInterface::set_ComputeConfig( scfg );
-
- for( const auto & [ key , config ] : config_map->f_value ) {
-  if( key == "BlockConfig" ) {
-   if( ! config ) {
-    if( ! scfg->diff() )
-     // A BlockConfig for the inner Block was not provided. The inner Block is
-     // configured to its default configuration.
-     set_default_inner_Block_BlockConfig();
-    }
-   else if( auto block_config = dynamic_cast< BlockConfig * >( config ) ) {
-    // A BlockConfig for the inner Block has been provided. Apply it to
-    // every (replica) inner Block.
-    for( auto inner_block : v_Block )
-     block_config->apply( inner_block );
-   }
-   else
-    // An invalid Configuration has been provided.
-    throw( std::invalid_argument(
-	     "InvestmentFunction::set_ComputeConfig: the Configuration "
-             "associated with key \"BlockConfig\" is not a BlockConfig" ) );
-   }
-  else
-   if( key == "BlockSolverConfig" ) {
+  for( const auto & [ key , config ] : config_map->f_value ) {
+   if( key == "BlockConfig" ) {
     if( ! config ) {
      if( ! scfg->diff() )
-      // A BlockSolverConfig for the inner Block was not provided. The Solver
-      // of the inner Block (and their sub-Block, recursively) are
-      // unregistered and deleted
-      set_default_inner_Block_BlockSolverConfig();
+      // A BlockConfig for the inner Block was not provided. The inner Block
+      // is configured to its default configuration.
+      set_default_inner_Block_BlockConfig();
+     }
+    else if( auto block_config = dynamic_cast< BlockConfig * >( config ) ) {
+     // A BlockConfig for the inner Block has been provided. Apply it to
+     // every (replica) inner Block.
+     for( auto inner_block : v_Block )
+      block_config->apply( inner_block );
      }
     else
-     if( auto bsc = dynamic_cast< BlockSolverConfig * >( config ) ) {
-      // A BlockSolverConfig for the inner Block has been provided. Apply it
-      // to every (replica) inner Block through a private clone per Block,
-      // which then remains, clear()-ed, as the cleanup object of that Block:
-      // having done the apply() itself, it records the Solver registered
-      // there and its cleared apply() removes exactly them [see
-      // BlockSolverConfig::apply()]
-      unconfigure_inner_Block_Solver();   // clean up for the new arrival
-      v_BSC.reserve( v_Block.size() );
-      for( auto inner_block : v_Block ) {
-       auto cBSC = bsc->clone();
-       cBSC->apply( inner_block );
-       cBSC->clear();
-       v_BSC.push_back( cBSC );
-       }
-      // given with no "UnitBlockSolverConfig", it is also that of the copy of
-      // a unit with no copies, which is solved as the inner Block is [see
-      // set_unit_BlockSolverConfig()]
-      if( ( ! v_pieces.empty() ) &&
-          ( config_map->f_value.find( "UnitBlockSolverConfig" ) ==
-            config_map->f_value.end() ) )
-       set_unit_BlockSolverConfig( bsc );
-      }
-     else
-      // An invalid Configuration has been provided.
-      throw( std::invalid_argument(
-	     "InvestmentFunction::set_ComputeConfig: the Configuration "
-             "associated with key \"BlockSolverConfig\" is not a "
-             "BlockSolverConfig" ) );
+     // An invalid Configuration has been provided.
+     throw( std::invalid_argument(
+             "InvestmentFunction::set_ComputeConfig: the Configuration "
+             "associated with key \"BlockConfig\" is not a BlockConfig" ) );
     }
    else
-    if( key == "UnitBlockSolverConfig" ) {
+    if( key == "BlockSolverConfig" ) {
      if( ! config ) {
       if( ! scfg->diff() )
-       set_unit_BlockSolverConfig( nullptr );
+       // A BlockSolverConfig for the inner Block was not provided. The
+       // Solver of the inner Block (and their sub-Block, recursively) are
+       // unregistered and deleted
+       set_default_inner_Block_BlockSolverConfig();
       }
      else
-      if( auto bsc = dynamic_cast< BlockSolverConfig * >( config ) )
-       set_unit_BlockSolverConfig( bsc );
+      if( auto bsc = dynamic_cast< BlockSolverConfig * >( config ) ) {
+       // A BlockSolverConfig for the inner Block has been provided. Apply
+       // it to every (replica) inner Block through a private clone per
+       // Block, which then remains, clear()-ed, as the cleanup object of
+       // that Block: having done the apply() itself, it records the Solver
+       // registered there and its cleared apply() removes exactly them
+       // [see BlockSolverConfig::apply()]
+       unconfigure_inner_Block_Solver();   // clean up for the new arrival
+       v_BSC.reserve( v_Block.size() );
+       for( auto inner_block : v_Block ) {
+        auto cBSC = bsc->clone();
+        cBSC->apply( inner_block );
+        cBSC->clear();
+        v_BSC.push_back( cBSC );
+        }
+       }
       else
+       // An invalid Configuration has been provided.
        throw( std::invalid_argument(
-	      "InvestmentFunction::set_ComputeConfig: the Configuration "
-	      "associated with key \"UnitBlockSolverConfig\" is not a "
-	      "BlockSolverConfig" ) );
+               "InvestmentFunction::set_ComputeConfig: the Configuration "
+               "associated with key \"BlockSolverConfig\" is not a "
+               "BlockSolverConfig" ) );
      }
     else
-     // An invalid key has been provided.
-     throw( std::invalid_argument( "InvestmentFunction::set_ComputeConfig: "
-				   "invalid key: " + key ) );
+     if( key == "UnitBlockConfig" ) {
+      if( ! config ) {
+       if( ! scfg->diff() )
+        set_unit_BlockConfig( nullptr );
+       }
+      else
+       if( auto bc = dynamic_cast< BlockConfig * >( config ) )
+        set_unit_BlockConfig( bc );
+       else
+        throw( std::invalid_argument(
+                "InvestmentFunction::set_ComputeConfig: the Configuration "
+                "associated with key \"UnitBlockConfig\" is not a "
+                "BlockConfig" ) );
+      }
+     else
+      // An invalid key has been provided.
+      throw( std::invalid_argument( "InvestmentFunction::set_ComputeConfig: "
+                                    "invalid key: " + key ) );
+   }
   }
- }
+
+ // finally, the parameters of the InvestmentFunction itself, as in
+ // LagBFunction: last, since some of them are kept for the Solver of the
+ // inner Block, whose names need it. A reset forgets those kept, leaving
+ // the Solver with the ones of its BlockSolverConfig, and sets the others
+ // to their default [see f_reset]; the parameters of scfg are then set one
+ // by one, by name, as ThinComputeInterface::set_ComputeConfig() does
+ if( ( ! scfg ) || ( ! scfg->diff() ) ) {
+  f_CC.clear();
+  f_CC.set_diff( true );
+  f_CC_changed = false;
+  FlagGuard reset( f_reset , true );
+  ThinComputeInterface::set_ComputeConfig();
+  }
+
+ if( ! scfg )
+  return;
+
+ const auto check = [ scfg ]( bool set , const std::string & type ,
+                              const std::string & name ) {
+  if( ( ! set ) && ( ! scfg->relax() ) )
+   throw( std::invalid_argument( "InvestmentFunction::set_ComputeConfig: "
+                                 "invalid " + type + " parameter name " +
+                                 name ) );
+  };
+
+ for( const auto & [ name , value ] : scfg->int_pars )
+  check( set_par( name , value ) , "int" , name );
+ for( const auto & [ name , value ] : scfg->dbl_pars )
+  check( set_par( name , value ) , "double" , name );
+ for( const auto & [ name , value ] : scfg->str_pars )
+  check( set_par( name , value ) , "string" , name );
+ for( const auto & [ name , value ] : scfg->vint_pars )
+  check( set_par( name , value ) , "vector-of-int" , name );
+ for( const auto & [ name , value ] : scfg->vdbl_pars )
+  check( set_par( name , value ) , "vector-of-double" , name );
+ for( const auto & [ name , value ] : scfg->vstr_pars )
+  check( set_par( name , value ) , "vector-of-string" , name );
+
+ }  // end( InvestmentFunction::set_ComputeConfig )
 
 /*--------------------------------------------------------------------------*/
 
@@ -626,7 +673,7 @@ void InvestmentFunction::set_par( const idx_type par , const int value ) {
 
   case( intComputeLinearization ):
    f_compute_linearization = value;
-   break;
+   return;
 
   case( intGPMaxSz ): {
    if( value < 0 )
@@ -647,19 +694,623 @@ void InvestmentFunction::set_par( const idx_type par , const int value ) {
        ( this , C05FunctionMod::GlobalPoolRemoved , std::move( which ) , 0 ) );
    }
 
-   break;
+   return;
   }
 
-  case( intMaxIter ):
-   if( auto solver = get_inner_solver() ) {
-    solver->set_par( Solver::intMaxIter , value );
-    break;
-    }
-   [[fallthrough]];
-
-  default: C05Function::set_par( par , value );
+  case( intLPMaxSz ):
+   if( value < 1 )
+    throw( std::invalid_argument( "InvestmentFunction::set_par: intLPMaxSz "
+                                  "must be positive" ) );
  }
-}  // end( InvestmentFunction::set_par )
+
+ // a parameter of the Solver of the inner Block, which a reset leaves to
+ // its BlockSolverConfig [see set_ComputeConfig()]
+ if( const auto ipar = inner_int_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( ! f_reset )
+   add_par( inner_int_name( par , ipar ) , value );
+  return;
+  }
+
+ C05Function::set_par( par , value );
+
+}  // end( InvestmentFunction::set_par( int ) )
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::set_par( const idx_type par , const double value ) {
+ switch( par ) {
+  case( dblAAccMlt ):
+   AAccMlt = value;
+   return;
+  // given to the Solver in its units by compute(), none before they are
+  // set, and a reset leaves the Solver with its own [see f_abs_acc]
+  case( dblAbsAcc ):
+   f_abs_acc = f_reset ? NaN : value;
+   return;
+  case( dblUpCutOff ):
+   f_up_cut = f_reset ? NaN : std::isnan( value ) ? Inf< double >() : value;
+   return;
+  case( dblLwCutOff ):
+   f_lw_cut = f_reset ? NaN : std::isnan( value ) ? - Inf< double >() : value;
+   return;
+  }
+
+ if( const auto ipar = inner_dbl_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( ! f_reset )
+   add_par( inner_dbl_name( par , ipar ) , value );
+  return;
+  }
+
+ C05Function::set_par( par , value );
+
+}  // end( InvestmentFunction::set_par( double ) )
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::set_par( const idx_type par , std::string && value )
+{
+ if( par == strOutputFilename ) {
+  f_output_filename = std::move( value );
+  return;
+  }
+
+ if( const auto ipar = inner_str_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( ! f_reset )
+   add_par( inner_par_name( ipar , 's' ) , std::move( value ) );
+  return;
+  }
+
+ C05Function::set_par( par , std::move( value ) );
+
+}  // end( InvestmentFunction::set_par( string ) )
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::set_par( const idx_type par ,
+                                  std::vector< int > && value ) {
+ if( const auto ipar = inner_vint_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( ! f_reset )
+   add_par( inner_par_name( ipar , 'I' ) , std::move( value ) );
+  return;
+  }
+
+ C05Function::set_par( par , std::move( value ) );
+}
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::set_par( const idx_type par ,
+                                  std::vector< double > && value ) {
+ if( const auto ipar = inner_vdbl_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( ! f_reset )
+   add_par( inner_par_name( ipar , 'D' ) , std::move( value ) );
+  return;
+  }
+
+ C05Function::set_par( par , std::move( value ) );
+}
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::set_par( const idx_type par ,
+                                  std::vector< std::string > && value ) {
+ if( const auto ipar = inner_vstr_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( ! f_reset )
+   add_par( inner_par_name( ipar , 'S' ) , std::move( value ) );
+  return;
+  }
+
+ C05Function::set_par( par , std::move( value ) );
+}
+
+/*--------------------------------------------------------------------------*/
+/*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
+/*--------------------------------------------------------------------------*/
+
+ThinComputeInterface::idx_type
+InvestmentFunction::inner_int_par( idx_type par ) {
+ if( par < intLastAlgParTCI )
+  return( par );
+ if( par == intLPMaxSz )
+  return( CDASolver::intMaxDSol );
+ if( ( par >= intLastParInvestmentF ) && ( par < Inf< idx_type >() ) )
+  return( par - intLastParInvestmentF + Solver::intLastAlgPar );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type
+InvestmentFunction::inner_dbl_par( idx_type par ) {
+ if( par < dblLastAlgParTCI )
+  return( par );
+ switch( par ) {
+  case( dblRelAcc ):  return( Solver::dblRelAcc );
+  case( dblRAccLin ): return( CDASolver::dblRAccDSol );
+  case( dblAAccLin ): return( CDASolver::dblAAccDSol );
+  }
+ if( ( par >= dblLastParInvestmentF ) && ( par < Inf< idx_type >() ) )
+  return( par - dblLastParInvestmentF + Solver::dblLastAlgPar );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type
+InvestmentFunction::inner_str_par( idx_type par ) {
+ if( ( par >= strLastParInvestmentF ) && ( par < Inf< idx_type >() ) )
+  return( par - strLastParInvestmentF + Solver::strLastAlgPar );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type
+InvestmentFunction::inner_vint_par( idx_type par ) {
+ if( ( par >= vintLastParC05F ) && ( par < Inf< idx_type >() ) )
+  return( par - vintLastParC05F + Solver::vintLastAlgPar );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type
+InvestmentFunction::inner_vdbl_par( idx_type par ) {
+ if( ( par >= vdblLastParC05F ) && ( par < Inf< idx_type >() ) )
+  return( par - vdblLastParC05F + Solver::vdblLastAlgPar );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type
+InvestmentFunction::inner_vstr_par( idx_type par ) {
+ if( ( par >= vstrLastParC05F ) && ( par < Inf< idx_type >() ) )
+  return( par - vstrLastParC05F + Solver::vstrLastAlgPar );
+ return( Inf< idx_type >() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::string InvestmentFunction::inner_int_name( idx_type par ,
+                                                idx_type ipar ) const {
+ if( par < intLastAlgParTCI )
+  return( C05Function::int_par_idx2str( par ) );
+ if( par == intLPMaxSz )
+  return( "intMaxDSol" );
+ return( inner_par_name( ipar , 'i' ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+std::string InvestmentFunction::inner_dbl_name( idx_type par ,
+                                                idx_type ipar ) const {
+ if( par < dblLastAlgParTCI )
+  return( C05Function::dbl_par_idx2str( par ) );
+ switch( par ) {
+  case( dblRelAcc ):  return( "dblRelAcc" );
+  case( dblRAccLin ): return( "dblRAccDSol" );
+  case( dblAAccLin ): return( "dblAAccDSol" );
+  }
+ return( inner_par_name( ipar , 'd' ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+std::string InvestmentFunction::inner_par_name( idx_type ipar ,
+                                                char type ) const {
+ const auto solver = get_inner_solver();
+ if( ! solver )
+  throw( std::invalid_argument( "InvestmentFunction::set_par: the "
+                                "parameter is one of the Solver of the "
+                                "inner Block, which has none" ) );
+ switch( type ) {
+  case( 'i' ): return( solver->int_par_idx2str( ipar ) );
+  case( 'd' ): return( solver->dbl_par_idx2str( ipar ) );
+  case( 's' ): return( solver->str_par_idx2str( ipar ) );
+  case( 'I' ): return( solver->vint_par_idx2str( ipar ) );
+  case( 'D' ): return( solver->vdbl_par_idx2str( ipar ) );
+  }
+ return( solver->vstr_par_idx2str( ipar ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+ThinComputeInterface::idx_type
+InvestmentFunction::get_num_int_par( void ) const {
+ const auto solver = get_inner_solver();
+ if( solver && ( solver->get_num_int_par() > Solver::intLastAlgPar ) )
+  return( solver->get_num_int_par() - Solver::intLastAlgPar +
+          intLastParInvestmentF );
+ return( intLastParInvestmentF );
+ }
+
+ThinComputeInterface::idx_type
+InvestmentFunction::get_num_dbl_par( void ) const {
+ const auto solver = get_inner_solver();
+ if( solver && ( solver->get_num_dbl_par() > Solver::dblLastAlgPar ) )
+  return( solver->get_num_dbl_par() - Solver::dblLastAlgPar +
+          dblLastParInvestmentF );
+ return( dblLastParInvestmentF );
+ }
+
+ThinComputeInterface::idx_type
+InvestmentFunction::get_num_str_par( void ) const {
+ const auto solver = get_inner_solver();
+ if( solver && ( solver->get_num_str_par() > Solver::strLastAlgPar ) )
+  return( solver->get_num_str_par() - Solver::strLastAlgPar +
+          strLastParInvestmentF );
+ return( strLastParInvestmentF );
+ }
+
+ThinComputeInterface::idx_type
+InvestmentFunction::get_num_vint_par( void ) const {
+ const auto solver = get_inner_solver();
+ if( solver && ( solver->get_num_vint_par() > Solver::vintLastAlgPar ) )
+  return( solver->get_num_vint_par() - Solver::vintLastAlgPar +
+          vintLastParC05F );
+ return( vintLastParC05F );
+ }
+
+ThinComputeInterface::idx_type
+InvestmentFunction::get_num_vdbl_par( void ) const {
+ const auto solver = get_inner_solver();
+ if( solver && ( solver->get_num_vdbl_par() > Solver::vdblLastAlgPar ) )
+  return( solver->get_num_vdbl_par() - Solver::vdblLastAlgPar +
+          vdblLastParC05F );
+ return( vdblLastParC05F );
+ }
+
+ThinComputeInterface::idx_type
+InvestmentFunction::get_num_vstr_par( void ) const {
+ const auto solver = get_inner_solver();
+ if( solver && ( solver->get_num_vstr_par() > Solver::vstrLastAlgPar ) )
+  return( solver->get_num_vstr_par() - Solver::vstrLastAlgPar +
+          vstrLastParC05F );
+ return( vstrLastParC05F );
+ }
+
+/*--------------------------------------------------------------------------*/
+/* A parameter of the Solver of the inner Block is the value it has been
+ * given, kept in f_CC, or else that of the Solver, or else the default;
+ * the name of one of the :Solver itself is known only with the Solver. */
+
+int InvestmentFunction::get_int_par( idx_type par ) const {
+ switch( par ) {
+  case( intGPMaxSz ):              return( global_pool.size() );
+  case( intComputeLinearization ): return( f_compute_linearization );
+  }
+
+ if( const auto ipar = inner_int_par( par ) ; ipar < Inf< idx_type >() ) {
+  const auto solver = get_inner_solver();
+  if( ( ! solver ) && ( par >= intLastParInvestmentF ) )
+   return( get_dflt_int_par( par ) );
+  if( const auto v = find_par( f_CC.int_pars , inner_int_name( par , ipar ) ) )
+   return( *v );
+  return( solver ? solver->get_int_par( ipar ) : get_dflt_int_par( par ) );
+  }
+
+ return( C05Function::get_int_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+double InvestmentFunction::get_dbl_par( idx_type par ) const {
+ switch( par ) {
+  case( dblAAccMlt ):
+   return( AAccMlt );
+  case( dblAbsAcc ):
+   return( std::isnan( f_abs_acc ) ? get_dflt_dbl_par( par ) : f_abs_acc );
+  case( dblUpCutOff ):
+   return( std::isnan( f_up_cut ) ? get_dflt_dbl_par( par ) : f_up_cut );
+  case( dblLwCutOff ):
+   return( std::isnan( f_lw_cut ) ? get_dflt_dbl_par( par ) : f_lw_cut );
+  }
+
+ if( const auto ipar = inner_dbl_par( par ) ; ipar < Inf< idx_type >() ) {
+  const auto solver = get_inner_solver();
+  if( ( ! solver ) && ( par >= dblLastParInvestmentF ) )
+   return( get_dflt_dbl_par( par ) );
+  if( const auto v = find_par( f_CC.dbl_pars , inner_dbl_name( par , ipar ) ) )
+   return( *v );
+  return( solver ? solver->get_dbl_par( ipar ) : get_dflt_dbl_par( par ) );
+  }
+
+ return( C05Function::get_dbl_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::string & InvestmentFunction::get_str_par( idx_type par ) const {
+ if( par == strOutputFilename )
+  return( f_output_filename );
+
+ if( const auto ipar = inner_str_par( par ) ; ipar < Inf< idx_type >() ) {
+  const auto solver = get_inner_solver();
+  if( ! solver )
+   return( get_dflt_str_par( par ) );
+  if( const auto v = find_par( f_CC.str_pars , inner_par_name( ipar , 's' ) ) )
+   return( *v );
+  return( solver->get_str_par( ipar ) );
+  }
+
+ return( C05Function::get_str_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::vector< int > & InvestmentFunction::get_vint_par( idx_type par )
+ const {
+ if( const auto ipar = inner_vint_par( par ) ; ipar < Inf< idx_type >() ) {
+  const auto solver = get_inner_solver();
+  if( ! solver )
+   return( get_dflt_vint_par( par ) );
+  if( const auto v = find_par( f_CC.vint_pars ,
+                               inner_par_name( ipar , 'I' ) ) )
+   return( *v );
+  return( solver->get_vint_par( ipar ) );
+  }
+
+ return( C05Function::get_vint_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::vector< double > & InvestmentFunction::get_vdbl_par(
+                                                  idx_type par ) const {
+ if( const auto ipar = inner_vdbl_par( par ) ; ipar < Inf< idx_type >() ) {
+  const auto solver = get_inner_solver();
+  if( ! solver )
+   return( get_dflt_vdbl_par( par ) );
+  if( const auto v = find_par( f_CC.vdbl_pars ,
+                               inner_par_name( ipar , 'D' ) ) )
+   return( *v );
+  return( solver->get_vdbl_par( ipar ) );
+  }
+
+ return( C05Function::get_vdbl_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::vector< std::string > & InvestmentFunction::get_vstr_par(
+                                                  idx_type par ) const {
+ if( const auto ipar = inner_vstr_par( par ) ; ipar < Inf< idx_type >() ) {
+  const auto solver = get_inner_solver();
+  if( ! solver )
+   return( get_dflt_vstr_par( par ) );
+  if( const auto v = find_par( f_CC.vstr_pars ,
+                               inner_par_name( ipar , 'S' ) ) )
+   return( *v );
+  return( solver->get_vstr_par( ipar ) );
+  }
+
+ return( C05Function::get_vstr_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The default of a parameter of the Solver of the inner Block is that of
+ * the Solver, if there is one: the one it has before being given anything,
+ * by its BlockSolverConfig or by this InvestmentFunction. */
+
+int InvestmentFunction::get_dflt_int_par( idx_type par ) const {
+ if( par == intComputeLinearization )
+  return( 1 );
+ if( const auto ipar = inner_int_par( par ) ; ipar < Inf< idx_type >() )
+  if( const auto solver = get_inner_solver() )
+   return( solver->get_dflt_int_par( ipar ) );
+ return( C05Function::get_dflt_int_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+double InvestmentFunction::get_dflt_dbl_par( idx_type par ) const {
+ if( const auto ipar = inner_dbl_par( par ) ; ipar < Inf< idx_type >() )
+  if( const auto solver = get_inner_solver() )
+   return( solver->get_dflt_dbl_par( ipar ) );
+ return( C05Function::get_dflt_dbl_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::string & InvestmentFunction::get_dflt_str_par( idx_type par )
+ const {
+ static const std::string empty;
+ if( par == strOutputFilename )
+  return( empty );
+ if( const auto ipar = inner_str_par( par ) ; ipar < Inf< idx_type >() )
+  if( const auto solver = get_inner_solver() )
+   return( solver->get_dflt_str_par( ipar ) );
+ return( C05Function::get_dflt_str_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::vector< int > & InvestmentFunction::get_dflt_vint_par(
+                                                  idx_type par ) const {
+ if( const auto ipar = inner_vint_par( par ) ; ipar < Inf< idx_type >() )
+  if( const auto solver = get_inner_solver() )
+   return( solver->get_dflt_vint_par( ipar ) );
+ return( C05Function::get_dflt_vint_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::vector< double > & InvestmentFunction::get_dflt_vdbl_par(
+                                                  idx_type par ) const {
+ if( const auto ipar = inner_vdbl_par( par ) ; ipar < Inf< idx_type >() )
+  if( const auto solver = get_inner_solver() )
+   return( solver->get_dflt_vdbl_par( ipar ) );
+ return( C05Function::get_dflt_vdbl_par( par ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::vector< std::string > & InvestmentFunction::get_dflt_vstr_par(
+                                                  idx_type par ) const {
+ if( const auto ipar = inner_vstr_par( par ) ; ipar < Inf< idx_type >() )
+  if( const auto solver = get_inner_solver() )
+   return( solver->get_dflt_vstr_par( ipar ) );
+ return( C05Function::get_dflt_vstr_par( par ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/* A name that is neither one of the InvestmentFunction nor one of
+ * C05Function (those of ThinComputeInterface included) is looked for among
+ * those that the :Solver of the inner Block adds to the ones of Solver,
+ * whose index is translated [see set_par()]. */
+
+ThinComputeInterface::idx_type InvestmentFunction::int_par_str2idx(
+                                        const std::string & name ) const {
+ if( name == "intComputeLinearization" )
+  return( intComputeLinearization );
+ if( const auto par = C05Function::int_par_str2idx( name ) ;
+     par < Inf< idx_type >() )
+  return( par );
+ if( const auto solver = get_inner_solver() )
+  if( const auto ipar = solver->int_par_str2idx( name ) ;
+      ( ipar >= Solver::intLastAlgPar ) && ( ipar < Inf< idx_type >() ) )
+   return( ipar - Solver::intLastAlgPar + intLastParInvestmentF );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type InvestmentFunction::dbl_par_str2idx(
+                                        const std::string & name ) const {
+ if( const auto par = C05Function::dbl_par_str2idx( name ) ;
+     par < Inf< idx_type >() )
+  return( par );
+ if( const auto solver = get_inner_solver() )
+  if( const auto ipar = solver->dbl_par_str2idx( name ) ;
+      ( ipar >= Solver::dblLastAlgPar ) && ( ipar < Inf< idx_type >() ) )
+   return( ipar - Solver::dblLastAlgPar + dblLastParInvestmentF );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type InvestmentFunction::str_par_str2idx(
+                                        const std::string & name ) const {
+ if( name == "strOutputFilename" )
+  return( strOutputFilename );
+ if( const auto par = C05Function::str_par_str2idx( name ) ;
+     par < Inf< idx_type >() )
+  return( par );
+ if( const auto solver = get_inner_solver() )
+  if( const auto ipar = solver->str_par_str2idx( name ) ;
+      ( ipar >= Solver::strLastAlgPar ) && ( ipar < Inf< idx_type >() ) )
+   return( ipar - Solver::strLastAlgPar + strLastParInvestmentF );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type InvestmentFunction::vint_par_str2idx(
+                                        const std::string & name ) const {
+ if( const auto par = C05Function::vint_par_str2idx( name ) ;
+     par < Inf< idx_type >() )
+  return( par );
+ if( const auto solver = get_inner_solver() )
+  if( const auto ipar = solver->vint_par_str2idx( name ) ;
+      ( ipar >= Solver::vintLastAlgPar ) && ( ipar < Inf< idx_type >() ) )
+   return( ipar - Solver::vintLastAlgPar + vintLastParC05F );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type InvestmentFunction::vdbl_par_str2idx(
+                                        const std::string & name ) const {
+ if( const auto par = C05Function::vdbl_par_str2idx( name ) ;
+     par < Inf< idx_type >() )
+  return( par );
+ if( const auto solver = get_inner_solver() )
+  if( const auto ipar = solver->vdbl_par_str2idx( name ) ;
+      ( ipar >= Solver::vdblLastAlgPar ) && ( ipar < Inf< idx_type >() ) )
+   return( ipar - Solver::vdblLastAlgPar + vdblLastParC05F );
+ return( Inf< idx_type >() );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ThinComputeInterface::idx_type InvestmentFunction::vstr_par_str2idx(
+                                        const std::string & name ) const {
+ if( const auto par = C05Function::vstr_par_str2idx( name ) ;
+     par < Inf< idx_type >() )
+  return( par );
+ if( const auto solver = get_inner_solver() )
+  if( const auto ipar = solver->vstr_par_str2idx( name ) ;
+      ( ipar >= Solver::vstrLastAlgPar ) && ( ipar < Inf< idx_type >() ) )
+   return( ipar - Solver::vstrLastAlgPar + vstrLastParC05F );
+ return( Inf< idx_type >() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+const std::string & InvestmentFunction::int_par_idx2str( idx_type idx )
+ const {
+ static const std::string compute_linearization = "intComputeLinearization";
+ if( idx == intComputeLinearization )
+  return( compute_linearization );
+ if( idx >= intLastParInvestmentF )
+  if( const auto solver = get_inner_solver() )
+   return( solver->int_par_idx2str( inner_int_par( idx ) ) );
+ return( C05Function::int_par_idx2str( idx ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::string & InvestmentFunction::dbl_par_idx2str( idx_type idx )
+ const {
+ if( idx >= dblLastParInvestmentF )
+  if( const auto solver = get_inner_solver() )
+   return( solver->dbl_par_idx2str( inner_dbl_par( idx ) ) );
+ return( C05Function::dbl_par_idx2str( idx ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::string & InvestmentFunction::str_par_idx2str( idx_type idx )
+ const {
+ static const std::string output_filename = "strOutputFilename";
+ if( idx == strOutputFilename )
+  return( output_filename );
+ if( idx >= strLastParInvestmentF )
+  if( const auto solver = get_inner_solver() )
+   return( solver->str_par_idx2str( inner_str_par( idx ) ) );
+ return( C05Function::str_par_idx2str( idx ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::string & InvestmentFunction::vint_par_idx2str( idx_type idx )
+ const {
+ if( idx >= vintLastParC05F )
+  if( const auto solver = get_inner_solver() )
+   return( solver->vint_par_idx2str( inner_vint_par( idx ) ) );
+ return( C05Function::vint_par_idx2str( idx ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::string & InvestmentFunction::vdbl_par_idx2str( idx_type idx )
+ const {
+ if( idx >= vdblLastParC05F )
+  if( const auto solver = get_inner_solver() )
+   return( solver->vdbl_par_idx2str( inner_vdbl_par( idx ) ) );
+ return( C05Function::vdbl_par_idx2str( idx ) );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+const std::string & InvestmentFunction::vstr_par_idx2str( idx_type idx )
+ const {
+ if( idx >= vstrLastParC05F )
+  if( const auto solver = get_inner_solver() )
+   return( solver->vstr_par_idx2str( inner_vstr_par( idx ) ) );
+ return( C05Function::vstr_par_idx2str( idx ) );
+ }
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- METHODS FOR EVENTS HANDLING -----------------------*/
@@ -788,17 +1439,17 @@ void InvestmentFunction::remove_variable( Index i , ModParam issueMod ) {
                            "Variable index " + std::to_string( i ) + "." ) );
 
  auto var = v_x[ i ];
- remove_actives( { i } );
+ const auto shift = remove_actives( { i } );
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFVars ) ) )
   return;
 
- // Now issue the Modification.
- // An InvestmentFunction is strongly quasi-additive.
+ // Now issue the Modification, with the shift of fixing the Variable to 0
+ // [see remove_actives()]
  f_Observer->add_Modification( std::make_shared< C05FunctionModVarsRngd >
                                ( this , Vec_p_Var( { var } ) ,
-                                 Range( i , i + 1 ) , 0 ,
+                                 Range( i , i + 1 ) , shift ,
                                  Observer::par2concern( issueMod ) ) ,
                                Observer::par2chnl( issueMod ) );
 
@@ -825,13 +1476,13 @@ void InvestmentFunction::remove_variables( Range range , ModParam issueMod ) {
  for( Index i = range.first ; i < range.second ; ++i )
   removed.push_back( i );
 
- remove_actives( removed );
+ const auto shift = remove_actives( removed );
 
- // Now issue the Modification.
- // An InvestmentFunction is strongly quasi-additive.
+ // Now issue the Modification, with the shift of fixing the Variable to 0
+ // [see remove_actives()]
  if( issue )
   f_Observer->add_Modification( std::make_shared< C05FunctionModVarsRngd >
-                                ( this , std::move( vars ) , range , 0 ,
+                                ( this , std::move( vars ) , range , shift ,
                                   Observer::par2concern( issueMod ) ) ,
                                 Observer::par2chnl( issueMod ) );
 
@@ -859,7 +1510,8 @@ static void compact( std::vector< T > & x ,
 
 /*--------------------------------------------------------------------------*/
 
-void InvestmentFunction::remove_actives( const Subset & removed )
+Function::FunctionValue InvestmentFunction::remove_actives(
+                                                    const Subset & removed )
 {
  const auto is_removed = [ & removed ]( Index i ) {
   return( std::binary_search( removed.begin() , removed.end() , i ) );
@@ -883,6 +1535,11 @@ void InvestmentFunction::remove_actives( const Subset & removed )
                             std::to_string( v_asset_baseline_var_index[ j ] ) +
                             " is the baseline of the asset " +
                             std::to_string( j ) + ", which stays." ) );
+
+ // the assets that go are fixed to 0, in the inner Block as in the cost
+ // of the investment, before their data go
+ const FunctionValue shift = assets.empty() ? 0 :
+                             zero_investment( assets , removed );
 
  // the data of the assets that go, in every vector indexed by asset; one
  // shorter than the assets holds the default for those past its end
@@ -926,13 +1583,113 @@ void InvestmentFunction::remove_actives( const Subset & removed )
   compact( v_linearization , removed );
  global_pool.remove_variables( removed , num_active );
 
+ // a linearization of the pool at x_j = 0 is one of the function without
+ // x_j once its constant has moved by the shift
+ if( std::isnan( shift ) )
+  global_pool.invalidate();
+ else
+  if( shift != 0 )
+   global_pool.shift_diagonal( shift );
+
  // the groups of assets are indexed by asset, so they no longer are: drop
  // them and let them be resolved again the next time the Blocks are updated
  v_asset_groups.clear();
  f_methods_resolved = false;
  f_blocks_are_updated = false;
+ f_solver_changed = true;
+
+ return( shift );
 
 }  // end( InvestmentFunction::remove_actives )
+
+/*--------------------------------------------------------------------------*/
+
+Function::FunctionValue InvestmentFunction::zero_investment(
+                               const Subset & assets , const Subset & removed )
+{
+ const auto is_removed = [ & removed ]( Index i ) {
+  return( std::binary_search( removed.begin() , removed.end() , i ) );
+  };
+ const auto goes = [ & assets ]( Index j ) {
+  return( std::binary_search( assets.begin() , assets.end() , j ) );
+  };
+
+ // the cost of the investment of the assets that go, at 0: their baseline
+ // is a datum, or an active Variable that goes too, and so is 0; one that
+ // stays makes the cost depend on it, and the shift is not known
+ FunctionValue cost = 0;
+ for( const auto j : assets ) {
+  double baseline = get_installed_quantity( j );
+  if( ! v_asset_baseline_var_index.empty() ) {
+   if( ! is_removed( v_asset_baseline_var_index[ j ] ) )
+    return( NaN );
+   baseline = 0;
+   }
+  cost += get_cost( j ) * std::max( - baseline , 0.0 ) +
+          get_disinvestment_cost( j ) * std::max( baseline , 0.0 );
+  }
+
+ if( v_Block.empty() || ( ! v_Block.front() ) || v_pieces.empty() )
+  return( NaN );
+
+ // the investment in the assets that go is written as 0 in every piece, by
+ // the setters of their groups, the other size of a pair that stays keeping
+ // its value; the inner Block is locked as compute() does
+ const auto inner = v_Block.front();
+ const bool owned = inner->is_owned_by( f_id );
+ if( ( ! owned ) && ( ! inner->lock( f_id ) ) )
+  return( NaN );
+ struct Unlock {
+  Block * block;
+  const void * id;
+  ~Unlock() { if( block ) block->unlock( id ); }
+  } unlock{ owned ? nullptr : inner , f_id };
+
+ try {
+  FlagGuard ignore_modifications( f_ignore_modifications , true );
+  resolve_asset_methods();
+
+  for( const auto & group : v_asset_groups ) {
+   Subset indices;
+   std::vector< double > first;
+   std::vector< double > second;
+   for( Index k = 0 ; k < group.assets.size() ; ++k ) {
+    const auto a = group.assets[ k ];
+    const bool pair = group.pair_setter != nullptr;
+    const auto b = pair ? group.second_assets[ k ] : a;
+    if( ( ! goes( a ) ) && ( ! ( pair && goes( b ) ) ) )
+     continue;
+    indices.push_back( group.indices[ k ] );
+    first.push_back( goes( a ) ? 0 : get_var_value( asset_var( a ) ) );
+    if( pair )
+     second.push_back( goes( b ) ? 0 : get_var_value( asset_var( b ) ) );
+    }
+   if( indices.empty() )
+    continue;
+
+   const bool ordered = std::is_sorted( indices.begin() , indices.end() );
+   for( Index i = 0 ; i < get_number_investment_sub_blocks() ; ++i ) {
+    const auto piece = get_piece( i );
+    if( ! piece )
+     return( NaN );
+    if( group.pair_setter )
+     std::invoke( *group.pair_setter , piece , Block::MF_dbl_sp( first ) ,
+                  Block::MF_dbl_sp( second ) , Subset( indices ) , ordered ,
+                  eNoBlck , eNoBlck );
+    else
+     std::invoke( *group.setter , piece , Block::MF_dbl_sp( first ) ,
+                  Subset( indices ) , ordered , eNoBlck , eNoBlck );
+    }
+   }
+  }
+ catch( const std::exception & ) {
+  return( NaN );
+  }
+
+ // the value is w ( v + l ) [see scale_diagonal_by_weight()]
+ return( - inner->get_objective_weight() * cost );
+
+}  // end( InvestmentFunction::zero_investment )
 
 /*--------------------------------------------------------------------------*/
 
@@ -960,15 +1717,16 @@ void InvestmentFunction::remove_variables( Subset && indices , bool ordered ,
  for( auto nm : indices )
   vars.push_back( v_x[ nm ] );
 
- remove_actives( indices );
+ const auto shift = remove_actives( indices );
 
- // Now issue the Modification: an empty subset if all were removed.
- // An InvestmentFunction is strongly quasi-additive, and indices is ordered.
+ // Now issue the Modification: an empty subset if all were removed, the
+ // shift that of fixing the Variable to 0 [see remove_actives()], and
+ // indices is ordered.
  if( f_Observer && f_Observer->issue_mod( issueMod , Function::eModFVars ) )
   f_Observer->add_Modification( std::make_shared< C05FunctionModVarsSbst >
                                 ( this , std::move( vars ) ,
                                   all ? Subset() : std::move( indices ) ,
-                                  true , 0 ,
+                                  true , shift ,
                                   Observer::par2concern( issueMod ) ) ,
                                 Observer::par2chnl( issueMod ) );
 
@@ -1077,10 +1835,22 @@ int InvestmentFunction::compute( bool changedvars ) {
   }
  }
 
- if( ( ! changedvars ) && f_blocks_are_updated )
-  // TODO We need another flag telling whether the sub-Block has changed since
-  // the last call.
-  return( f_solver_status ); //  nothing changed since last call, nothing to do
+ // with nothing changed since the last solve, neither the point, nor the
+ // inner Block, nor its Solver or the parameters of the latter (an
+ // accuracy, a cutoff, a time, as a BundleSolver gives before evaluating
+ // the same point again), the status of the last solve is the answer only
+ // if it is a final one: after a stop on a limit, or an error, the Solver
+ // is asked again, so that it can go on from where it stopped
+ if( ( ! changedvars ) && f_blocks_are_updated && ( ! f_solver_changed ) &&
+     ( ( f_solver_status == kOK ) ||
+       ( f_solver_status == Solver::kUnbounded ) ||
+       ( f_solver_status == Solver::kInfeasible ) ) )
+  if( const auto solver = get_inner_solver() ;
+      solver && ( solver == f_last_solver ) ) {
+   add_scaled_parameters();
+   if( ! f_CC_changed )
+    return( f_solver_status );
+   }
 
  output_variable_values();
 
@@ -1172,8 +1942,9 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
   }
   catch( const std::exception & e ) {
    // An error occurred while updating the Blocks.
-   std::cout << "InvestmentFunction::compute_pieces(): an error occurred "
-             << "while updating the Blocks: '" << e.what() << "'" << std::endl;
+   report( std::string( "InvestmentFunction::compute_pieces(): an error "
+                        "occurred while updating the Blocks: '" ) +
+           e.what() + "'" );
    f_value = worst_value();
    output_function_value();
    return( kError );
@@ -1206,29 +1977,20 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
     }
    } ) : Inf< EventID >();
 
- // the accuracy and the cutoffs, in the units of the value w ( v + l ), for
- // the Solver, which sees neither w nor l, as in LagBFunction
- if( const auto w = v_Block.front()->get_objective_weight(); w > 0 ) {
-  FunctionValue l = 0;
-  std::vector< double > unused( v_x.size() , 0 );
-  add_linear_term( l , unused );
-  if( ! std::isnan( f_abs_acc ) )
-   solver->set_par( Solver::dblAbsAcc , f_abs_acc / w );
-  if( ! std::isnan( f_up_cut ) )
-   solver->set_par( Solver::dblUpCutOff , f_up_cut / w - l );
-  if( ! std::isnan( f_lw_cut ) )
-   solver->set_par( Solver::dblLwCutOff , f_lw_cut / w - l );
-  }
+ // the parameters given to this InvestmentFunction for the Solver, the
+ // accuracy and the cutoffs in its units among them, as in LagBFunction
+ push_parameters( solver );
 
  f_solver_status = solver->compute();
+ f_last_solver = solver;
+ f_solver_changed = false;
 
  if( event_id < Inf< EventID >() )
   solver->reset_event_handler( eEverySolution , event_id );
 
  if( ! event_failure.empty() ) {
-  std::cout << "InvestmentFunction::compute(): an error occurred while "
-            << "updating the linearization: '" << event_failure << "'"
-            << std::endl;
+  report( "InvestmentFunction::compute(): an error occurred while updating "
+          "the linearization: '" + event_failure + "'" );
   f_value = worst_value();
   output_function_value();
   f_solver_status = kError;
@@ -1255,6 +2017,10 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
   f_value = worst_value();
   output_function_value();
   read_farkas_linearization( solver );
+  // with no certificate to read the cut from, the phase one, if any, gives
+  // it, as in BendersBFunction [see set_phase_one()]
+  if( ! f_has_farkas_linearization )
+   phase_one_cut();
   return( Solver::kInfeasible );
   }
 
@@ -1289,10 +2055,10 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
   // the Solver of the inner Block gave no value and no proof that there is
   // none: which of the two it was is said, the kError that reaches the
   // caller telling neither the status nor which Solver returned it
-  std::cout << "InvestmentFunction::compute(): " << solver->classname()
-	    << " on the inner Block returned status " << f_solver_status
-	    << " with no value, no bound and no proof of infeasibility"
-	    << std::endl;
+  report( "InvestmentFunction::compute(): " + solver->classname() +
+          " on the inner Block returned status " +
+          std::to_string( f_solver_status ) + " with no value, no bound "
+          "and no proof of infeasibility" );
 
   return( kError );
  }
@@ -1336,9 +2102,9 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
   }
   catch( const std::exception & e ) {
    // An error occurred while updating the linearization.
-   std::cout << "InvestmentFunction::compute(): an error occurred while "
-             << "updating the linearization: '"
-             << e.what() << "'" << std::endl;
+   report( std::string( "InvestmentFunction::compute(): an error "
+                        "occurred while updating the linearization: '" ) +
+           e.what() + "'" );
    output_function_value();
    // without a linearization the caller can do nothing with this point, and
    // the status of the solve would tell it all went well; it is also what a
@@ -1398,6 +2164,8 @@ void InvestmentFunction::read_farkas_linearization( CDASolver * solver ) {
  if( ( ! f_compute_linearization ) || ( ! solver->has_dual_direction() ) )
   return;
 
+ // what the Solver does not write stays NaN [see forget_inner_duals()]
+ forget_inner_duals();
  solver->get_dual_direction();
 
  /* The value of the certificate is one number over the whole inner Block,
@@ -1426,8 +2194,9 @@ void InvestmentFunction::read_farkas_linearization( CDASolver * solver ) {
    }
   }
  catch( const std::exception & e ) {
-  std::cout << "InvestmentFunction::compute(): an error occurred while "
-            << "updating the certificate: '" << e.what() << "'" << std::endl;
+  report( std::string( "InvestmentFunction::compute(): an error occurred "
+                       "while updating the certificate: '" ) + e.what() +
+          "'" );
   }
 }  // end( InvestmentFunction::read_farkas_linearization )
 
@@ -1533,6 +2302,14 @@ void InvestmentFunction::store_linearization( Index name , ModParam issueMod )
   throw( std::invalid_argument( "InvestmentFunction::store_linearization: "
                                 "invalid global pool name: " +
                                 std::to_string( name ) ) );
+
+ // the linearization that has_linearization() said, which has to be there
+ if( ! ( f_diagonal_linearization_required ? f_has_diagonal_linearization
+         : ( f_has_farkas_linearization ||
+             ( f_violated_constraint.first < Inf< Index >() ) ) ) )
+  throw( std::logic_error( "InvestmentFunction::store_linearization: the "
+                           "last compute() gave no linearization of the "
+                           "kind asked for" ) );
 
  std::vector< double > scratch;
  global_pool.store( get_linearization_constant() ,
@@ -1726,9 +2503,115 @@ void InvestmentFunction::add_Modification( sp_Mod mod ,
                                            Observer::ChnlName chnl ) {
  if( f_ignore_modifications )
   return;
- send_nuclear_modification( chnl );
+
+ // a group is what its parts are, one at a time
+ if( const auto gmod = std::dynamic_pointer_cast< GroupModification >( mod ) )
+  {
+  for( const auto & submod : gmod->sub_Modifications() )
+   add_Modification( submod , chnl );
+  return;
+  }
+
+ // whatever has changed, the inner Block is solved again by the next
+ // compute(), and the investment written in it again, out of the names of
+ // the methods resolved again (they may depend on the inner Block, when
+ // they are worked out of the classes of its units)
+ f_solver_changed = true;
+ f_blocks_are_updated = false;
+ v_asset_groups.clear();
+ f_methods_resolved = false;
+
+ if( v_Block.empty() || ( ! v_Block.front() ) ) {
+  send_nuclear_modification( chnl );
+  return;
+  }
+
+ // the value is w ( v + l ), with v that of the inner Block: with w == 0
+ // nothing changes
+ const auto w = v_Block.front()->get_objective_weight();
+ if( w == 0 )
+  return;
+
+ // a change of the value that is known exactly, as that of the constant of
+ // an Objective inside, moves the diagonal linearizations of the global
+ // pool by as much [see GlobalPool::shift_diagonal()]
+ if( const auto shift = exact_shift( *mod ) ; ! std::isnan( shift ) ) {
+  if( shift == 0 )
+   return;
+  auto names = global_pool.shift_diagonal( shift );
+  if( f_Observer ) {
+   const bool none = names.empty();
+   f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
+                                  this , none ? C05FunctionMod::NothingChanged
+                                              : C05FunctionMod::AlphaChanged ,
+                                  std::move( names ) , shift ) , chnl );
+   }
+  return;
+  }
+
+ /* Otherwise the value moves as the optimal value of the inner Block does,
+  * as LagBFunction has it [see FunctionMod::shift_of()], and opposite to it
+  * if w < 0. A value that can only go up (+INF) leaves valid the
+  * linearizations of a convex InvestmentFunction, which are below it, and
+  * also its vertical ones, since the domain cannot grow; one that can only
+  * go down does the same for a concave one, whose linearizations are above
+  * it. In any other case the global pool is emptied. */
+
+ const bool maximum = ( get_inner_block_objective_sense() == Objective::eMax );
+ auto shift = FunctionMod::shift_of( *mod , maximum );
+ if( std::isnan( shift ) ) {
+  send_nuclear_modification( chnl );
+  return;
+  }
+ if( w < 0 )
+  shift = - shift;
+
+ const bool below = ( maximum == ( w < 0 ) );
+ const bool valid = below ? ( shift > 0 ) : ( shift < 0 );
+ if( ! valid )
+  global_pool.invalidate();
+
+ if( f_Observer ) {
+  const auto type = valid ? C05FunctionMod::NothingChanged
+                          : C05FunctionMod::GlobalPoolRemoved;
+  f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
+                                 this , type , Subset() , shift ) , chnl );
+  }
 
 }  // end( InvestmentFunction::add_Modification )
+
+/*--------------------------------------------------------------------------*/
+
+Function::FunctionValue InvestmentFunction::exact_shift(
+                                           const Modification & mod ) const
+{
+ const auto fmod = dynamic_cast< const FunctionMod * >( & mod );
+ if( ( ! fmod ) || ( ! fmod->function() ) ||
+     ( ! ( std::abs( fmod->shift() ) < Inf< FunctionValue >() ) ) )
+  return( NaN );
+
+ const auto objective = dynamic_cast< const Objective * >(
+                                         fmod->function()->get_Observer() );
+ if( ! objective )
+  return( NaN );
+
+ // the weights from the Block of the Objective up to the inner Block, both
+ // included, as the Solver of the inner Block counts them [see
+ // Block::get_objective_weight()]; a Block inside the Function of an
+ // Objective is not reached that way
+ const auto inner = v_Block.front();
+ const auto block = objective->get_Block();
+ for( const Block * b = block ; b ; b = b->get_f_Block() ) {
+  if( b == inner )
+   return( block->get_objective_weight( inner ) *
+           inner->get_objective_weight() * fmod->shift() );
+  if( dynamic_cast< const Function * >( b->get_f_Block() ) )
+   return( NaN );
+  }
+
+ return( NaN );
+
+}  // end( InvestmentFunction::exact_shift )
 
 /*--------------------------------------------------------------------------*/
 /*---------------- PRIVATE METHODS OF THE InvestmentFunction ---------------*/
@@ -2053,16 +2936,35 @@ void InvestmentFunction::add_asset_linearization
                 Block::MF_dbl_msp( answer ) ,
                 Block::MF_dbl_msp( second_answer ) , group.indices ,
                 group.ordered );
-   for( Index k = 0 ; k < group.second_assets.size() ; ++k )
-    linearization[ asset_var( group.second_assets[ k ] ) ] +=
-     second_answer[ k ];
    }
   else
    std::invoke( *group.linearization , piece , Block::MF_dbl_msp( answer ) ,
                 group.indices , group.ordered );
 
+  // a NaN is made of a dual value that the Solver of the inner Block has
+  // not written [see forget_inner_duals()]: the coefficient would be made
+  // of those of another evaluation, and the cut would not be one
+  const auto unwritten = [ & ]( const std::vector< double > & v ) {
+   return( std::any_of( v.begin() , v.end() ,
+                        []( double c ) { return( std::isnan( c ) ); } ) );
+   };
+  if( unwritten( answer ) ||
+      ( group.pair_linearization && unwritten( second_answer ) ) )
+   throw( std::logic_error( "InvestmentFunction::add_asset_linearization: the "
+                            "coefficient of asset " +
+                            std::to_string( group.assets.front() ) +
+                            ", read by '" + group.linearization_name +
+                            "', is made of dual values that the Solver of "
+                            "the inner Block has not written (e.g., those "
+                            "of a component of a LagrangianDualSolver "
+                            "solved by a Solver that gives none)" ) );
+
   for( Index k = 0 ; k < group.assets.size() ; ++k )
    linearization[ asset_var( group.assets[ k ] ) ] += answer[ k ];
+  if( group.pair_linearization )
+   for( Index k = 0 ; k < group.second_assets.size() ; ++k )
+    linearization[ asset_var( group.second_assets[ k ] ) ] +=
+     second_answer[ k ];
   }
 } // end( InvestmentFunction::add_asset_linearization )
 
@@ -2087,8 +2989,11 @@ void InvestmentFunction::update_linearization( Index i , bool direction ) {
  if( ( ! direction ) && ( i == 0 ) ) {
   // the whole solution: a Configuration naming the needed parts has a format
   // that depends on the :Solver of the inner Block, which is not known here
-  if( solver && solver->has_dual_solution() )
+  if( solver && solver->has_dual_solution() ) {
+   // what the Solver does not write stays NaN [see forget_inner_duals()]
+   forget_inner_duals();
    solver->get_dual_solution( nullptr );
+   }
   else
    throw( std::logic_error( "InvestmentFunction::update_linearization: "
                             "dual solution not available." ) );
@@ -2394,6 +3299,7 @@ void InvestmentFunction::send_nuclear_modification
  // "nuclear modification" for Function: everything changed
  global_pool.invalidate();
  f_blocks_are_updated = false;
+ f_solver_changed = true;
  // what the names of the assets resolve to may depend on the inner Block,
  // when they are worked out of the classes of its units
  v_asset_groups.clear();
@@ -2410,6 +3316,9 @@ void InvestmentFunction::output_variable_values() const {
  if( f_output_filename.empty() )
   return;
 
+ // a record at a time, the components of an InvestmentBlock possibly
+ // appending to the same file in parallel
+ std::lock_guard< std::mutex > lock( output_mutex() );
  std::ofstream file( f_output_filename , std::ios_base::app );
 
  if( ! file.is_open() ) {
@@ -2431,6 +3340,7 @@ void InvestmentFunction::output_function_value() const {
  if( f_output_filename.empty() )
   return;
 
+ std::lock_guard< std::mutex > lock( output_mutex() );
  std::ofstream file( f_output_filename , std::ios_base::app );
 
  if( ! file.is_open() ) {
@@ -2442,6 +3352,120 @@ void InvestmentFunction::output_function_value() const {
 
  file << "Function value: " << f_value << std::endl;
 }
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::report( const std::string & message ) {
+ std::lock_guard< std::mutex > lock( output_mutex() );
+ std::cout << message << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::add_scaled_parameters( void ) {
+ // the accuracy and the cutoffs, in the units of the value w ( v + l ), for
+ // the Solver, which sees neither w nor l, as in LagBFunction
+ const auto w = v_Block.front()->get_objective_weight();
+ if( ! ( w > 0 ) )
+  return;
+ FunctionValue l = 0;
+ std::vector< double > unused( v_x.size() , 0 );
+ add_linear_term( l , unused );
+ if( ! std::isnan( f_abs_acc ) )
+  add_par( "dblAbsAcc" , f_abs_acc / w );
+ if( ! std::isnan( f_up_cut ) )
+  add_par( "dblUpCutOff" , f_up_cut / w - l );
+ if( ! std::isnan( f_lw_cut ) )
+  add_par( "dblLwCutOff" , f_lw_cut / w - l );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::push_parameters( CDASolver * solver ) {
+ add_scaled_parameters();
+
+ // a new Solver gets them all, the same one only what has changed: f_CC is
+ // differential, so that what it does not have is left as it is
+ if( f_CC_changed || ( solver != f_last_solver ) ) {
+  if( ! f_CC.empty() )
+   solver->set_ComputeConfig( & f_CC );
+  f_CC_changed = false;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::forget_inner_duals( void ) {
+ auto forget = []( auto & c ) {
+  if( ! c.is_relaxed() )
+   c.set_dual( NaN );
+  };
+
+ std::queue< Block * > Q;
+ Q.push( v_Block.front() );
+ while( ! Q.empty() ) {
+  auto b = Q.front();
+  Q.pop();
+  for( auto * sub : b->get_nested_Blocks() )
+   Q.push( sub );
+
+  b->for_each_constraint_group( [ & forget ]( const BaseGroup & group ) {
+    for_each_as_any_of< FRowConstraint , BoxConstraint , LB0Constraint ,
+                        UB0Constraint , LBConstraint , UBConstraint ,
+                        NNConstraint , NPConstraint ,
+                        ZOConstraint >( group , forget ); } );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::set_phase_one( C05Function * f1 ) {
+ if( f1 ) {
+  if( f1->get_num_active_var() != get_num_active_var() )
+   throw( std::invalid_argument( "InvestmentFunction::set_phase_one: the "
+                                 "phase one has not the same active "
+                                 "Variable" ) );
+  for( Index i = 0 ; i < get_num_active_var() ; ++i )
+   if( f1->get_active_var( i ) != get_active_var( i ) )
+    throw( std::invalid_argument( "InvestmentFunction::set_phase_one: the "
+                                  "active Variable " + std::to_string( i ) +
+                                  " of the phase one is another one" ) );
+  }
+
+ f_phase_one = f1;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::phase_one_cut( void ) {
+ if( ( ! f_phase_one ) || ( ! f_compute_linearization ) )
+  return;
+
+ const int status = f_phase_one->compute();
+ if( ( status != kOK ) && ( status != Solver::kLowPrecision ) )
+  return;
+ if( ! ( f_phase_one->has_linearization( true ) ||
+         f_phase_one->compute_new_linearization( true ) ) )
+  return;
+
+ const Index nx = v_x.size();
+ std::vector< FunctionValue > g( nx );
+ f_phase_one->get_linearization_coefficients( g.data() , Range( 0 , nx ) );
+
+ // the linearization at the current point, which only a point where the
+ // inner Block is infeasible makes positive
+ FunctionValue violation = f_phase_one->get_linearization_constant();
+ for( Index i = 0 ; i < nx ; ++i )
+  violation += g[ i ] * get_var_value( i );
+ if( ! ( violation > 0 ) )
+  return;
+
+ // the cut alpha + g x <= 0 is read as the one of the certificate [see
+ // get_linearization_constant()]
+ v_linearization = std::move( g );
+ f_farkas_value = violation;
+ f_has_farkas_linearization = true;
+ }
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- GlobalPool ---------------------------------*/
@@ -2527,6 +3551,12 @@ void InvestmentFunction::GlobalPool::store_combination_of_linearizations
             std::to_string( linearization_name ) + ": " +
             std::to_string( coeff ) ) );
   }
+
+  if( ! is_linearization_there( linearization_name ) )
+   throw( std::invalid_argument
+          ( "InvestmentFunction::GlobalPool::store_combination_of_"
+            "linearizations: there is no linearization with name " +
+            std::to_string( linearization_name ) ) );
 
   if( coefficients.empty() )
    coefficients.resize
@@ -2820,6 +3850,11 @@ void InvestmentFunction::GlobalPool::clone( GlobalPool && global_pool ) {
 
 void InvestmentFunction::GlobalPool::get_linearization_coefficients
 ( FunctionValue * g , Range range , Index name ) const {
+ if( ! is_linearization_there( name ) )
+  throw( std::invalid_argument( "InvestmentFunction::GlobalPool::get_"
+                                "linearization_coefficients: there is no "
+                                "linearization with name " +
+                                std::to_string( name ) ) );
  for( Index i = range.first ; i < range.second ; ++i )
   g[ i - range.first ] = linearization_coefficients[ name ][ i ];
 }  // end( InvestmentFunction::GlobalPool::get_linearization_coefficients )
@@ -2829,6 +3864,11 @@ void InvestmentFunction::GlobalPool::get_linearization_coefficients
 void InvestmentFunction::GlobalPool::get_linearization_coefficients
 ( FunctionValue * g , c_Subset & subset , const bool ordered , Index name )
  const {
+ if( ! is_linearization_there( name ) )
+  throw( std::invalid_argument( "InvestmentFunction::GlobalPool::get_"
+                                "linearization_coefficients: there is no "
+                                "linearization with name " +
+                                std::to_string( name ) ) );
  Index k = 0;
  for( auto i : subset )
   g[ k++ ] = linearization_coefficients[ name ][ i ];

@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `InvestmentFunction::set_global_lower_bound()` and
+  `get_global_lower_bound()`, as in `BendersBFunction`: a value the
+  function is known not to be below, which a `BundleSolver` uses to keep
+  bounded the master of a component with no cuts yet
+
+- `InvestmentFunction::set_phase_one( f1 )`: when the inner `Block` is
+  infeasible and its `Solver` gives no unbounded dual direction (or one out
+  of which no cut is read), the diagonal linearization of `f1`, a function
+  that is zero exactly where the inner `Block` is feasible, is the vertical
+  linearization, as the phase one of `BendersBFunction`
+
+- the key `UnitBlockConfig` of the extra Configuration of
+  `InvestmentFunction::set_ComputeConfig()`: a `BlockConfig`, read from a
+  file, applied as it is to every UCBlock of the inner `Block`, whose extra
+  Configuration is the `BlockSolverConfig` of the copy of a unit with no
+  copies (`test/UnitBCfg.txt`)
+
+- the parameters of the `Solver` of the inner `Block` behave as those of
+  `InvestmentFunction`, as in `LagBFunction`: `intMaxThread` and the others
+  of `ThinComputeInterface` by their name, `intLPMaxSz` as `intMaxDSol` of
+  the `Solver`, as in `BendersBFunction`, and those of the `:Solver` itself
+  by name and by an index past `intLastParInvestmentF` (and
+  `dblLastParInvestmentF`, new, for the double ones)
+
 - `test/makefile`, which builds `InvestmentBlock_unit_test` with
   `UCBlock` and `MILPSolver`, as the CMake build does when they are there
 
@@ -18,6 +42,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `InvestmentBlock` outside them (`pypsa-data/stochastic`)
 
 ### Changed
+
+- the parameters of `InvestmentFunction` for the `Solver` of its inner
+  `Block` are kept in a differential `ComputeConfig` that `compute()` gives
+  to the `Solver`, whole to a new one and only what has changed to the same
+  one, and its own parameters are set after the `BlockSolverConfig`, as in
+  `LagBFunction`; a reset of the parameters forgets them, leaving the
+  `Solver` with those of its `BlockSolverConfig`
+
+- a Modification of the inner `Block` makes `InvestmentFunction` issue the
+  shift that its bits of region and objective give
+  (`FunctionMod::shift_of()` of SMS++, as `LagBFunction`), keeping the
+  global pool when its linearizations stay valid (+INF for a convex
+  function), and the exact shift, with the constants of the pool moved by
+  it, for a changed constant of an `Objective` inside; it issued the NaN
+  shift and emptied the pool for any of them
+
+- `set_asset_variable_indices()`, `set_asset_baseline_variable_indices()`
+  and `set_implicit_constraints()` of `InvestmentFunction` issue the NaN
+  shift and empty the global pool, the function being another one
+
+- the messages of `InvestmentFunction::compute()` and the records it
+  appends to `strOutputFilename` are written one at a time, whole, when the
+  components of an `InvestmentBlock` are computed in parallel
+
+- the documentation of `InvestmentFunction::is_convex()` says when the
+  linearizations are cuts, i.e., when the operational cost is convex too
+
 
 - the documentation of `InvestmentFunction` says what
   `intComputeLinearization` does and its default, 1, and when the handlers
@@ -42,7 +93,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the one of `smspp_install_rpath()`, with no test on the system or on the
   compiler [see `SMSppModule.cmake` of SMS++]; CMake 3.24 or later is needed
 
+### Removed
+
+- the key `UnitBlockSolverConfig` of the extra Configuration of
+  `InvestmentFunction::set_ComputeConfig()`, and the `BlockSolverConfig`
+  of the inner `Block` given to the copy of a unit when that key was
+  missing: both built a `BlockConfig` in the code, which `UnitBlockConfig`
+  now reads from a file
+
 ### Fixed
+
+- `InvestmentFunction::compute( false )` at the same point solves the inner
+  `Block` again when a parameter has been given to its `Solver` (an
+  accuracy, a cutoff, a time, as a `BundleSolver` does before evaluating a
+  point again), when the inner `Block` has changed or when its `Solver` is
+  another one, and also after a stop on a limit or an error; it returned the
+  status of the last solve whenever the point had not changed, so that the
+  tighter accuracy and the cutoffs never reached the `Solver`
+
+- a parameter given to `InvestmentFunction` before the inner `Block` has its
+  `Solver`, or before another `BlockSolverConfig` replaces it, reaches the
+  `Solver`, and is read back as it was given: it was dropped
+
+- `InvestmentFunction` writes NaN as the dual values of the inner `Block`
+  before asking them, and a linearization made of one that the `Solver` has
+  not written makes `compute()` return `kError` with no linearization: with
+  a `LagrangianDualSolver` whose component is solved by a `Solver` that
+  gives no dual values (a DP, an integer MILP) the coefficient was made of
+  the dual values of another evaluation, and the cut was not one
+
+- `InvestmentFunction::remove_variable()` and `remove_variables()` write 0
+  as the investment of the assets that go, and issue the shift of fixing
+  them to 0 (minus the weighted cost of their investment there), moving the
+  constants of the global pool by it, or NaN where it is not known; they
+  issued the shift 0 while the unit kept the size written last, so that the
+  cuts kept by the `Solver` were no longer below the function
+
+- `InvestmentFunction::set_par( dblUpCutOff , NaN )` (or `dblLwCutOff`) is
+  no cutoff, which the `Solver` of the inner `Block` is given as +INF
+  (-INF): it left the `Solver` with the cutoff it had
+
+- `InvestmentFunction::store_linearization()` throws when the last
+  `compute()` gave no linearization of the kind asked, and the global pool
+  throws when a linearization that is not there is read or combined, where
+  it read out of bounds
+
 
 - `InvestmentFunction` keeps in view all the `set_par()` and `get_*_par()`
   of its base, by index and by name, which those it redefines hid when it is

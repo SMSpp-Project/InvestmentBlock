@@ -72,10 +72,24 @@
  * unbounded one gives kUnbounded and -Inf. compute() fails rather than give
  * a wrong answer where a unit does not register the setter it is sized by,
  * and throws where the inner Block has no Solver. Removing an active
- * Variable takes its asset and the data of the asset with it; a weight of
- * the inner Block changed after a compute() weights the next; and the
- * global pool, shrunk, says removed only the names past its new size,
- * while a State of a smaller pool leaves those names empty.
+ * Variable takes its asset and the data of the asset with it, and fixes it
+ * to 0 with the shift of its cost there; a weight of the inner Block
+ * changed after a compute() weights the next; and the global pool, shrunk,
+ * says removed only the names past its new size, while a State of a
+ * smaller pool leaves those names empty.
+ *
+ * With a Solver of the inner Block that counts its calls, compute( false )
+ * at the same point does not call it with nothing changed, and calls it
+ * after a parameter for it, a Modification of the inner Block or a stop on
+ * a limit; the parameters given before the Solver is there reach it, a
+ * parameter of the :MILPSolver itself is found by name, and a Solver that
+ * writes no dual values gives no linearization. A Modification of the
+ * inner Block that may only shrink its region is the shift + INF, with the
+ * global pool kept, one that may only grow it is - INF, with the pool
+ * emptied, and a changed constant of an Objective inside is the exact
+ * shift, which moves the constants of the pool; new implicit constraints
+ * are the NaN shift. A phase one gives the vertical linearization where
+ * the Solver of an infeasible inner Block gives none.
  *
  * The test needs nothing but the module, its dependencies and, for the
  * parts with an inner Block, UCBlock and, for those that solve it, a
@@ -106,8 +120,11 @@
 #include "AbstractBlock.h"
 #include "BlockSolverConfig.h"
 #include "FRealObjective.h"
+#include "FRowConstraint.h"
 #include "InvestmentBlock.h"
 #include "InvestmentFunction.h"
+#include "LinearFunction.h"
+#include "OneVarConstraint.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- USING -----------------------------------*/
@@ -116,6 +133,8 @@
 using namespace SMSpp_di_unipi_it;
 
 using Index = Block::Index;
+
+static constexpr double NaN = std::numeric_limits< double >::quiet_NaN();
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- GLOBALS ---------------------------------*/
@@ -799,10 +818,13 @@ static void test_meshed_line( void )
  // the operational cost 3000 - 1200 x and the investment cost 100 x
  check_linearization( f , 1 , 0.05 , 3000 - 1200 + 100 ,
 		      "a line of a meshed network" );
- // the time and the accuracy are those of the Solver of the inner Block
+ // the time and the accuracy reach the Solver of the inner Block at the
+ // next compute(), and are read back as they were given
  auto solver = f->get_nested_Block( 0 )->get_registered_solvers().front();
  f->set_par( InvestmentFunction::dblMaxTime , 123.0 );
  f->set_par( InvestmentFunction::dblRelAcc , 1e-3 );
+ double g;
+ value( f , 1 , g );
  check( close( solver->get_dbl_par( Solver::dblMaxTime ) , 123 ) &&
 	  close( f->get_dbl_par( InvestmentFunction::dblMaxTime ) , 123 ) ,
 	"dblMaxTime is not that of the Solver of the inner Block" );
@@ -1285,6 +1307,29 @@ static void test_unbounded( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a Solver that keeps the Modification of the InvestmentFunction
+
+class ModSolver : public Solver {
+ public:
+  std::vector< std::shared_ptr< const FunctionMod > > mods;
+  std::vector< std::shared_ptr< const FunctionModVars > > vars;
+  void add_Modification( sp_Mod & mod ) override {
+   if( auto m = std::dynamic_pointer_cast< const FunctionMod >( mod ) )
+    mods.push_back( m );
+   if( auto m = std::dynamic_pointer_cast< const FunctionModVars >( mod ) )
+    vars.push_back( m );
+   Solver::add_Modification( mod );
+   }
+  int compute( bool changedvars = true ) override { return( kOK ); }
+  void get_var_solution( Configuration * solc = nullptr ) override {}
+ private:
+  const std::string & private_name( void ) const override {
+   static const std::string name = "ModSolver";
+   return( name );
+   }
+ };
+
+/*--------------------------------------------------------------------------*/
 /// removing the active Variable of the line of line_and_unit(), by each of
 /// the methods, takes away the line and its data, and leaves the unit
 /// with its own: at 2 copies the operational cost 1700 of thermal_bus() plus
@@ -1317,12 +1362,37 @@ static void test_remove_variables( void )
 	 " instead of " + std::to_string( expected ) );
   delete ib;
   }
+
+ // with the disinvestment cost 40 of the line, removing it is fixing it to
+ // 0 and dropping its cost there, 40 * 0.3: the value at 2 copies is the
+ // one before at ( 0 , 2 ) plus the shift - 12, and the line is written 0
+ auto g = line_and_unit();
+ const std::vector< double > d = { 40 , 0 };
+ g.getVar( "DisinvestmentCost" ).putVar( d.data() );
+ InvestmentFunction * f;
+ auto ib = load( g , f );
+ ModSolver solver;
+ ib->register_Solver( & solver );
+ std::vector< double > g2;
+ const auto before = value2( f , 0 , 2 , g2 );
+ f->remove_variable( 0 );
+ const double shift = solver.vars.empty() ? NaN :
+                      solver.vars.back()->shift();
+ double g1;
+ const auto after = value( f , 2 , g1 );
+ check( close( shift , -12 ) && close( after , before + shift ) ,
+	"the line removed with its disinvestment cost: shift " +
+	  std::to_string( shift ) + ", value " + std::to_string( after ) +
+	  " after " + std::to_string( before ) );
+ ib->unregister_Solver( & solver );
+ delete ib;
  }
 
 /*--------------------------------------------------------------------------*/
 /// a Solver that returns the status and the bounds it is given, with or
-/// without the solutions, which leaves the dual values that it finds in the
-/// Block, and keeps the parameters it is given
+/// without the solutions, whose dual values are 0 (or, with write_duals
+/// false, are not written at all), and which counts its compute() and keeps
+/// the parameters it is given
 
 class StoppedSolver : public CDASolver
 {
@@ -1332,11 +1402,31 @@ class StoppedSolver : public CDASolver
  double ub = 2100;
  bool var = true;
  bool dual = true;
+ bool write_duals = true;
+ int computes = 0;
  std::map< idx_type , double > dbl;
  std::map< idx_type , int > ints;
- int compute( bool changedvars = true ) override { return( status ); }
+ int compute( bool changedvars = true ) override {
+  ++computes;
+  return( status );
+  }
  void get_var_solution( Configuration * solc = nullptr ) override { }
- void get_dual_solution( Configuration * solc = nullptr ) override { }
+ void get_dual_solution( Configuration * solc = nullptr ) override {
+  if( ! write_duals )
+   return;
+  std::vector< Block * > blocks = { f_Block };
+  while( ! blocks.empty() ) {
+   auto b = blocks.back();
+   blocks.pop_back();
+   for( auto sub : b->get_nested_Blocks() )
+    blocks.push_back( sub );
+   b->for_each_constraint_group( []( const BaseGroup & group ) {
+     for_each_as_any_of< FRowConstraint , BoxConstraint , LB0Constraint ,
+                         UB0Constraint , LBConstraint , UBConstraint ,
+                         NNConstraint , NPConstraint , ZOConstraint >(
+                          group , []( auto & c ) { c.set_dual( 0 ); } ); } );
+   }
+  }
  bool has_var_solution( void ) override { return( var ); }
  bool has_dual_solution( void ) override { return( dual ); }
  OFValue get_lb( void ) override { return( lb ); }
@@ -1498,6 +1588,213 @@ static void test_inner_bounds( void )
 	"parameters read back from the InvestmentFunction" );
 
  f->get_nested_Block( 0 )->unregister_Solver( &solver );
+ delete ib;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// compute( false ) at the same point, on the UCBlock of thermal_bus() with
+/// the StoppedSolver of test_inner_bounds(): the Solver is not called with
+/// nothing changed, and it is called after a parameter for it (a cutoff, a
+/// time), after a Modification of the inner Block and after a stop on a
+/// limit; a parameter given before the Solver is there reaches it, with
+/// the threads, intLPMaxSz as its intMaxDSol and a cutoff of NaN as + INF;
+/// and a Solver that writes no dual values gives no linearization instead
+/// of one out of the dual values of another evaluation
+
+static void test_compute_false( void )
+{
+ InvestmentFunction * f;
+ auto ib = load( thermal_bus( 100 ) , f );
+ static_cast< ColVariable * >( f->get_active_var( 0 ) )->set_value( 1 );
+
+ // given while the Solver of the inner Block is another one
+ f->set_par( Function::dblMaxTime , 77.0 );
+ f->set_par( Function::intMaxThread , 3 );
+ f->set_par( C05Function::intLPMaxSz , 4 );
+ check( close( f->get_dbl_par( Function::dblMaxTime ) , 77 ) ,
+	"dblMaxTime read back as " +
+	  std::to_string( f->get_dbl_par( Function::dblMaxTime ) ) );
+
+ StoppedSolver solver;
+ f->get_nested_Block( 0 )->register_Solver( &solver , true );
+ check( f->compute( true ) == Solver::kOK , "compute() with the Solver" );
+ check( close( solver.dbl[ Solver::dblMaxTime ] , 77 ) &&
+	( solver.ints[ Solver::intMaxThread ] == 3 ) &&
+	( solver.ints[ CDASolver::intMaxDSol ] == 4 ) ,
+	"parameters given before the Solver: dblMaxTime " +
+	  std::to_string( solver.dbl[ Solver::dblMaxTime ] ) +
+	  ", intMaxThread " +
+	  std::to_string( solver.ints[ Solver::intMaxThread ] ) +
+	  ", intMaxDSol " +
+	  std::to_string( solver.ints[ CDASolver::intMaxDSol ] ) );
+
+ const auto calls = [ & ]( const std::string & what , int expected ) {
+  const int before = solver.computes;
+  f->compute( false );
+  check( solver.computes - before == expected , "compute( false ) " + what +
+	 ": the Solver called " + std::to_string( solver.computes - before ) +
+	 " times instead of " + std::to_string( expected ) );
+  };
+
+ calls( "with nothing changed" , 0 );
+ f->set_par( Function::dblUpCutOff , 5000.0 );
+ calls( "after dblUpCutOff" , 1 );
+ check( close( solver.dbl[ Solver::dblUpCutOff ] , 5000 - 100 ) ,
+	"dblUpCutOff given as " +
+	  std::to_string( solver.dbl[ Solver::dblUpCutOff ] ) );
+ calls( "with the same cutoff again" , 0 );
+ f->set_par( Function::dblUpCutOff , NaN );
+ calls( "after dblUpCutOff NaN" , 1 );
+ check( solver.dbl[ Solver::dblUpCutOff ] == Inf< double >() ,
+	"dblUpCutOff NaN given as " +
+	  std::to_string( solver.dbl[ Solver::dblUpCutOff ] ) );
+ f->set_par( Function::dblMaxTime , 10.0 );
+ calls( "after dblMaxTime" , 1 );
+ f->add_Modification( std::make_shared< NBModification >(
+					    f->get_nested_Block( 0 ) ) );
+ calls( "after a Modification of the inner Block" , 1 );
+ solver.status = Solver::kStopTime;
+ f->set_par( Function::dblMaxTime , 11.0 );
+ calls( "stopping on the time" , 1 );
+ calls( "after kStopTime" , 1 );
+ solver.status = Solver::kOK;
+ calls( "after kStopTime, now kOK" , 1 );
+
+ // with no dual value written, those of the last evaluation are not read
+ solver.write_duals = false;
+ const auto status = f->compute( true );
+ check( ( status == Solver::kError ) && ( ! f->has_linearization( true ) ) ,
+	"a Solver that writes no dual values: compute() returns " +
+	  std::to_string( status ) + ( f->has_linearization( true ) ?
+				       " with a linearization" : "" ) );
+
+ f->get_nested_Block( 0 )->unregister_Solver( &solver );
+
+ // a parameter of the :Solver itself, by name, reaches it
+ const auto idx = f->int_par_str2idx( "intUseCustomNames" );
+ check( idx >= InvestmentFunction::intLastParInvestmentF ,
+	"intUseCustomNames of the :MILPSolver not found by name" );
+ if( idx >= InvestmentFunction::intLastParInvestmentF ) {
+  f->set_par( idx , 1 );
+  double g;
+  value( f , 1 , g );
+  const auto milp = f->get_solver< CDASolver >( 0 );
+  check( milp && ( milp->get_int_par(
+		     milp->int_par_str2idx( "intUseCustomNames" ) ) == 1 ) ,
+	 "intUseCustomNames not given to the :MILPSolver" );
+  }
+
+ delete ib;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a Modification of a Block that says what it changes
+
+class SaysMod : public Modification
+{
+ public:
+ SaysMod( Block * b , ModConcern c ) : Modification( c ) , f_block( b ) {}
+ [[nodiscard]] Block * get_Block( void ) const override { return( f_block ); }
+ protected:
+ void print( std::ostream & output ) const override {
+  output << "SaysMod" << std::endl;
+  }
+ Block * f_block;
+ };
+
+/*--------------------------------------------------------------------------*/
+/// the Modification that the InvestmentFunction of thermal_bus() issues,
+/// at 1 copy with a linearization in its global pool: for one of the inner
+/// Block that may only shrink its region the value can only go up, shift
+/// + INF, and the linearization stays; for a changed constant of the
+/// Objective of the thermal unit, the UCBlock weighted 2, the shift is
+/// twice the change, and the constant of the linearization moves by as
+/// much; for one that may grow the region the shift is - INF and the pool
+/// is emptied; and the implicit constraints set anew are a NaN shift. The
+/// global lower bound is the one given.
+
+static void test_modifications( void )
+{
+ InvestmentFunction * f;
+ auto ib = load( thermal_bus( 100 ) , f );
+ ModSolver solver;
+ ib->register_Solver( & solver );
+ f->set_par( C05Function::intGPMaxSz , 2 );
+ double g;
+ value( f , 1 , g );
+ f->has_linearization( true );
+ f->store_linearization( 0 , eNoMod );
+ const auto alpha = f->get_linearization_constant( 0 );
+ const auto inner = f->get_nested_Block( 0 );
+
+ const auto last = [ & solver ]() -> double {
+  return( solver.mods.empty() ? NaN : solver.mods.back()->shift() );
+  };
+
+ solver.mods.clear();
+ f->add_Modification( std::make_shared< SaysMod >( inner ,
+			Modification::eModPhys | Modification::eRegnShrink ) );
+ check( ( last() == Inf< double >() ) && f->is_linearization_there( 0 ) ,
+	"a region that may only shrink: shift " + std::to_string( last() ) +
+	( f->is_linearization_there( 0 ) ? "" : ", the pool emptied" ) );
+
+ // the Objective of the thermal unit, whose weight is its copies, 1
+ inner->set_objective_weight( 2 , eNoMod );
+ auto objective = static_cast< FRealObjective * >(
+			    inner->get_nested_Block( 0 )->get_objective() );
+ f->add_Modification( std::make_shared< FunctionMod >(
+				       objective->get_function() , 1.5 ) );
+ check( close( last() , 3 ) &&
+	close( f->get_linearization_constant( 0 ) , alpha + 3 ) ,
+	"a constant changed by 1.5 at the weight 2: shift " +
+	  std::to_string( last() ) + ", constant moved by " +
+	  std::to_string( f->get_linearization_constant( 0 ) - alpha ) );
+ inner->set_objective_weight( 1 , eNoMod );
+
+ f->add_Modification( std::make_shared< SaysMod >( inner ,
+			Modification::eModPhys | Modification::eRegnGrow ) );
+ check( ( last() == - Inf< double >() ) &&
+	( ! f->is_linearization_there( 0 ) ) ,
+	"a region that may only grow: shift " + std::to_string( last() ) +
+	( f->is_linearization_there( 0 ) ? ", the pool kept" : "" ) );
+
+ f->set_implicit_constraints( { { 1 } } , { 0 } , { 10 } );
+ check( std::isnan( last() ) , "implicit constraints set: shift " +
+	std::to_string( last() ) );
+
+ f->set_global_lower_bound( 123 );
+ check( f->get_global_lower_bound() == 123 , "global lower bound" );
+
+ ib->unregister_Solver( & solver );
+ delete ib;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a phase one, here the LinearFunction 3 - x, gives the vertical
+/// linearization 3 - x <= 0 where the inner Block is infeasible and its
+/// Solver gives no cut, as for the replicated thermal unit of
+/// short_supply()
+
+static void test_phase_one( void )
+{
+ InvestmentFunction * f;
+ auto ib = load( short_supply( "thermal" ) , f );
+ auto x = static_cast< ColVariable * >( f->get_active_var( 0 ) );
+ LinearFunction f1( LinearFunction::v_coeff_pair( { { x , -1.0 } } ) , 3 );
+ f->set_phase_one( & f1 );
+ x->set_value( 1 );
+ const auto status = f->compute( true );
+ double coeff = 0;
+ const bool cut = f->has_linearization( false );
+ if( cut )
+  f->get_linearization_coefficients( & coeff );
+ check( ( status == Solver::kInfeasible ) && cut && close( coeff , -1 ) &&
+	close( f->get_linearization_constant() , 3 ) ,
+	"phase one: compute() returns " + std::to_string( status ) +
+	( cut ? ", the cut " + std::to_string( coeff ) + " x + " +
+		std::to_string( f->get_linearization_constant() ) :
+		", no cut" ) );
+ f->set_phase_one( nullptr );
  delete ib;
  }
 
@@ -1859,6 +2156,9 @@ int main( void )
   test_remove_variables();
   test_weight_changed();
   test_inner_bounds();
+  test_compute_false();
+  test_modifications();
+  test_phase_one();
   test_global_pool();
    #else
     std::cout << "no :MILPSolver in the build: the linearizations are not "
