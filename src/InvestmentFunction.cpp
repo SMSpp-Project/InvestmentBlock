@@ -1823,13 +1823,17 @@ void InvestmentFunction::serialize( netCDF::NcGroup & group ,
 
 int InvestmentFunction::compute( bool changedvars ) {
 
- // the estimate of the value serves this compute() only, whatever way out
- // it takes [see set_value_estimate()]
+ // the estimate given to the Solver of the inner Block [see
+ // set_value_estimate()] serves this compute() only: whatever way out it
+ // takes, the Solver is left with none, which changes nothing after its
+ // compute()
  struct Forget {
-  double & lo;
-  double & up;
-  ~Forget() { lo = - Inf< double >(); up = Inf< double >(); }
-  } forget_estimate{ f_est_lo , f_est_up };
+  const InvestmentFunction * f;
+  ~Forget() {
+   if( const auto solver = f->get_inner_solver() )
+    solver->set_value_estimate();
+   }
+  } forget_estimate{ this };
 
  // First, handle the events that happens at the beginning of compute()
 
@@ -3370,34 +3374,53 @@ void InvestmentFunction::report( const std::string & message ) {
 
 /*--------------------------------------------------------------------------*/
 
-void InvestmentFunction::add_scaled_parameters( CDASolver * solver ) {
- // the accuracy and the cutoffs, in the units of the value w ( v + l ), for
- // the Solver, which sees neither w nor l, as in LagBFunction; so is the
- // estimate of the value, if the Solver that is going to compute is given
- const auto w = v_Block.front()->get_objective_weight();
- if( ! ( w > 0 ) )
-  return;
+InvestmentFunction::FunctionValue InvestmentFunction::inner_linear_term(
+							     void ) const {
  FunctionValue l = 0;
  std::vector< double > unused( v_x.size() , 0 );
  add_linear_term( l , unused );
+ return( l );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::add_scaled_parameters( void ) {
+ // the accuracy and the cutoffs, in the units of the value w ( v + l ), for
+ // the Solver, which sees neither w nor l, as in LagBFunction
+ const auto w = v_Block.front()->get_objective_weight();
+ if( ! ( w > 0 ) )
+  return;
+ const auto l = inner_linear_term();
  if( ! std::isnan( f_abs_acc ) )
   add_par( "dblAbsAcc" , f_abs_acc / w );
  if( ! std::isnan( f_up_cut ) )
   add_par( "dblUpCutOff" , f_up_cut / w - l );
  if( ! std::isnan( f_lw_cut ) )
   add_par( "dblLwCutOff" , f_lw_cut / w - l );
- if( solver ) {
-  const auto to_inner = [ w , l ]( double c ) {
-   return( std::isfinite( c ) ? c / w - l : c );
-   };
-  solver->set_value_estimate( to_inner( f_est_lo ) , to_inner( f_est_up ) );
-  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void InvestmentFunction::set_value_estimate( double lo , double up ) {
+ // in the units of the Solver, as the cutoffs [see add_scaled_parameters()];
+ // with no Solver, or a weight not positive, the estimate is dropped
+ const auto solver = get_inner_solver();
+ if( ! solver )
+  return;
+ const auto w = v_Block.front()->get_objective_weight();
+ if( ! ( w > 0 ) )
+  return;
+ const auto l = inner_linear_term();
+ const auto to_inner = [ w , l ]( double c ) {
+  return( std::isfinite( c ) ? c / w - l : c );
+  };
+ solver->set_value_estimate( to_inner( lo ) , to_inner( up ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
 void InvestmentFunction::push_parameters( CDASolver * solver ) {
- add_scaled_parameters( solver );
+ add_scaled_parameters();
 
  // a new Solver gets them all, the same one only what has changed: f_CC is
  // differential, so that what it does not have is left as it is

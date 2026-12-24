@@ -887,19 +887,20 @@ class InvestmentFunction : public C05Function , public Block {
  void set_par( idx_type par , double value ) override;
 
 /*--------------------------------------------------------------------------*/
- /// keeps the estimate [ lo , up ] of the value for the next compute()
- /** Keeps the estimate [ \p lo , \p up ] of the value of the
+ /// gives the estimate [ lo , up ] of the value to the inner Solver
+ /** Gives the estimate [ \p lo , \p up ] of the value of the
   * InvestmentFunction at the current point [see
-  * ThinComputeInterface::set_value_estimate()], which the next compute()
-  * gives to the Solver of the inner Block, if it calls it, in its units as
-  * #dblUpCutOff and #dblLwCutOff: [ lo / w - l , up / w - l ], nothing if
-  * w <= 0. Either way, compute() consumes the estimate. */
+  * ThinComputeInterface::set_value_estimate()] at once to the Solver of
+  * the inner Block, in its units as #dblUpCutOff and #dblLwCutOff:
+  * [ lo / w - l , up / w - l ], with l the linear term at the current
+  * point. The InvestmentFunction keeps nothing: the estimate is dropped if
+  * w <= 0 or if the inner Block has no Solver yet. A compute() that does
+  * not reach the one of the Solver (say, because the linear constraints are
+  * violated, or nothing has changed since the last one) takes the estimate
+  * back from it, so that it serves that compute() only. */
 
  void set_value_estimate( double lo = - Inf< double >() ,
-			  double up = Inf< double >() ) override {
-  f_est_lo = lo;
-  f_est_up = up;
-  }
+			  double up = Inf< double >() ) override;
 
 /*--------------------------------------------------------------------------*/
  /// set a given string parameter
@@ -2106,12 +2107,6 @@ class InvestmentFunction : public C05Function , public Block {
  double f_lw_cut = std::numeric_limits< double >::quiet_NaN();
  ///< dblLwCutOff, NaN until set [see set_par( idx_type , double )]
 
- double f_est_lo = - Inf< double >();
- ///< the lower end of the estimate given by set_value_estimate()
-
- double f_est_up = Inf< double >();
- ///< the upper end of the estimate given by set_value_estimate()
-
  std::vector< Index > v_asset_indices;
  ///< indices of the assets that are subject to investment
 
@@ -3092,10 +3087,17 @@ class InvestmentFunction : public C05Function , public Block {
 /*--------------------------------------------------------------------------*/
  /// adds to f_CC the accuracy and the cutoffs in the units of the Solver
  /** Adds to f_CC the accuracy and the cutoffs in the units of the Solver
-  * of the inner Block, and gives \p solver, if any, the estimate of the
-  * value in its units [see set_value_estimate()]. */
+  * of the inner Block. */
 
- void add_scaled_parameters( CDASolver * solver = nullptr );
+ void add_scaled_parameters( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the linear term l of the value w ( v + l ) at the current point
+ /** Returns the linear term l of the value w ( v + l ) of the
+  * InvestmentFunction at the current point, v being the optimal value of
+  * the inner Block [see add_linear_term()]. */
+
+ FunctionValue inner_linear_term( void ) const;
 
 /*--------------------------------------------------------------------------*/
  /// writes NaN as the dual value of every Constraint of the inner Block

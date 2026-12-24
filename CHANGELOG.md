@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `InvestmentFunction::set_value_estimate( lo , up )`: the next
-  `compute()` gives the estimate to the `Solver` of the inner `Block` as
-  [ lo / w - l , up / w - l ], as the cutoffs, nothing if w <= 0
+- `InvestmentFunction::set_value_estimate( lo , up )` gives the estimate at
+  once to the `Solver` of the inner `Block` as [ lo / w - l , up / w - l ],
+  as the cutoffs, nothing if w <= 0, keeping nothing; a `compute()` that
+  does not reach the one of the `Solver` takes it back
 
 - `InvestmentFunction::set_global_lower_bound()` and
   `get_global_lower_bound()`, as in `BendersBFunction`: a value the
