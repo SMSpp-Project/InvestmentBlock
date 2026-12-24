@@ -1823,6 +1823,14 @@ void InvestmentFunction::serialize( netCDF::NcGroup & group ,
 
 int InvestmentFunction::compute( bool changedvars ) {
 
+ // the estimate of the value serves this compute() only, whatever way out
+ // it takes [see set_value_estimate()]
+ struct Forget {
+  double & lo;
+  double & up;
+  ~Forget() { lo = - Inf< double >(); up = Inf< double >(); }
+  } forget_estimate{ f_est_lo , f_est_up };
+
  // First, handle the events that happens at the beginning of compute()
 
  for( auto & event : v_events[ eAtTheBeginning ] ) {
@@ -3362,9 +3370,10 @@ void InvestmentFunction::report( const std::string & message ) {
 
 /*--------------------------------------------------------------------------*/
 
-void InvestmentFunction::add_scaled_parameters( void ) {
+void InvestmentFunction::add_scaled_parameters( CDASolver * solver ) {
  // the accuracy and the cutoffs, in the units of the value w ( v + l ), for
- // the Solver, which sees neither w nor l, as in LagBFunction
+ // the Solver, which sees neither w nor l, as in LagBFunction; so is the
+ // estimate of the value, if the Solver that is going to compute is given
  const auto w = v_Block.front()->get_objective_weight();
  if( ! ( w > 0 ) )
   return;
@@ -3377,12 +3386,18 @@ void InvestmentFunction::add_scaled_parameters( void ) {
   add_par( "dblUpCutOff" , f_up_cut / w - l );
  if( ! std::isnan( f_lw_cut ) )
   add_par( "dblLwCutOff" , f_lw_cut / w - l );
+ if( solver ) {
+  const auto to_inner = [ w , l ]( double c ) {
+   return( std::isfinite( c ) ? c / w - l : c );
+   };
+  solver->set_value_estimate( to_inner( f_est_lo ) , to_inner( f_est_up ) );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
 
 void InvestmentFunction::push_parameters( CDASolver * solver ) {
- add_scaled_parameters();
+ add_scaled_parameters( solver );
 
  // a new Solver gets them all, the same one only what has changed: f_CC is
  // differential, so that what it does not have is left as it is
