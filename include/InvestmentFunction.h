@@ -716,8 +716,9 @@ class InvestmentFunction : public C05Function , public Block {
   *  (2) the inner Block (if any) is configured to its default configuration,
   *      its pieces included;
   *
-  *  (3) the Solver of the inner Block (and their sub-Block, recursively) are
-  *      unregistered and deleted.
+  *  (3) the Solver that this InvestmentFunction has registered in the inner
+  *      Block (and in its sub-Block) are unregistered and deleted, any other
+  *      one is left alone [see unconfigure_inner_Block_Solver()].
   *
   * If the given pointer to the ComputeConfig is not nullptr but its extra
   * Configuration is nullptr, then (2) and (3) above are performed, unless

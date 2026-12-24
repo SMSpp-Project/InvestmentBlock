@@ -546,8 +546,8 @@ void InvestmentFunction::set_ComputeConfig( const ComputeConfig * scfg )
      if( ! config ) {
       if( ! scfg->diff() )
        // A BlockSolverConfig for the inner Block was not provided. The
-       // Solver of the inner Block (and their sub-Block, recursively) are
-       // unregistered and deleted
+       // Solver that this InvestmentFunction has registered in the inner
+       // Block (and in its sub-Block) are unregistered and deleted
        set_default_inner_Block_BlockSolverConfig();
       }
      else
