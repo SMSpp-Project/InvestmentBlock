@@ -100,7 +100,7 @@ These instructions will let you build `InvestmentBlock` on your system.
 The module also comes ready-made: on Ubuntu as `libsmspp-investment-dev` (and
 `smspp-investment` for the tool), in vcpkg as `smspp[core,investment]`, and in
 the other channels that the [installation
-guide](https://smspp.gitlab.io/smspp-project/latest/manual/chapters/E-installing.html) of
+guide](https://gitlab.com/smspp/smspp-project/-/wikis/Installing-SMS++) of
 SMS++ lists. What follows is about building it yourself.
 
 ### Requirements
@@ -126,7 +126,7 @@ cmake --build .
 ```
 
 The library has the same configuration options of
-[SMS++](https://smspp.gitlab.io/smspp-project/latest/manual/guides/Customize-the-Configuration.html).
+[SMS++](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration).
 
 Optionally, install the library in the system with:
 
@@ -167,7 +167,7 @@ create the `../extlib/makefile-paths` out of the
 `extlib/makefile-default-paths-*` for your OS `*` and edit the relevant bits
 (commenting out all the rest).
 
-Check the [SMS++ configuration guide](https://smspp.gitlab.io/smspp-project/latest/manual/guides/Customize-the-Configuration.html#location-of-external-libraries)
+Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-external-libraries)
 for further details.
 
 
