@@ -329,6 +329,22 @@ bool InvestmentBlock::split_inner( const netCDF::NcGroup & grp , Index k )
   return( false );
   }
 
+ // the weights of the pieces before those of the path were taken in, which
+ // serialize() writes besides the pieces when they differ from theirs
+ if( const auto pw = grp.getVar( "PieceObjectiveWeight" ) ; ! pw.isNull() ) {
+  const auto np = grp.getDim( "NumPieces" );
+  if( np.isNull() || ( np.getSize() != pieces.size() ) ||
+      ( pw.getDimCount() != 1 ) || ( pw.getDim( 0 ) != np ) )
+   throw( std::invalid_argument( "InvestmentBlock::deserialize: the "
+	  "PieceObjectiveWeight of " + group_name( k ) + " is not indexed "
+	  "over a NumPieces of " + std::to_string( pieces.size() ) + ", the "
+	  "Blocks its inner Block is made of." ) );
+  std::vector< double > w( pieces.size() );
+  pw.getVar( w.data() );
+  for( Index l = 0 ; l < pieces.size() ; ++l )
+   pieces[ l ]->set_objective_weight( w[ l ] , eNoMod );
+  }
+
  // a piece goes to its component only once the component is in place: until
  // then it belongs to the root alone, since add_component() deletes a
  // rejected function, and with it its inner Block. Should a piece be
@@ -942,7 +958,17 @@ void InvestmentBlock::serialize( netCDF::NcGroup & group ) const
    // written as one, the inner Block [see split_inner()]
    if( ( parked != v_parked.end() ) && ( parked->first == k ) ) {
     f_k->serialize( grp_k , parked->root );
-    k += parked->pieces.size() - 1;
+    // the pieces it writes carry the weights of the path [see split_inner()]:
+    // their own are written besides, for split_inner() to read in their place
+    const auto & pieces = parked->pieces;
+    if( ! std::equal( pieces.begin() , pieces.end() ,
+		      parked->weights.begin() ,
+		      []( const Block * p , double w ) {
+		       return( p->get_objective_weight() == w ); } ) )
+     ::serialize( grp_k , "PieceObjectiveWeight" , netCDF::NcDouble() ,
+		  grp_k.addDim( "NumPieces" , pieces.size() ) ,
+		  parked->weights );
+    k += pieces.size() - 1;
     ++parked;
     }
    else

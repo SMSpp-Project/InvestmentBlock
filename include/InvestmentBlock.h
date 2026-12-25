@@ -310,7 +310,13 @@ public:
   *   scenario, unless "ScenarioDecomposition" is 0 [see split_inner()]. If
   *   the Block, or one between it and those it is made of, has Variable or
   *   Constraint of its own, which tie them, the InvestmentBlock refuses it
-  *   when it generates its Constraint [see check_parked()].
+  *   when it generates its Constraint [see check_parked()]. The optional
+  *   variable "PieceObjectiveWeight", of type netCDF::NcDouble() and
+  *   indexed over the dimension "NumPieces", which must be their number,
+  *   gives in their order the weights of the Objective of those Blocks,
+  *   which replace the ones written in them before the weights from them up
+  *   to this InvestmentBlock are taken in; serialize() writes it when the
+  *   two differ, since the Blocks it writes carry those weights already.
   *
   * When the inner Block at the root makes the components, an
   * "ObjectiveSense" of size 0 is refused as well.
@@ -840,10 +846,10 @@ protected:
   * something ties is refused then [see check_parked()]. The inner Block is
   * kept, believing it still has its pieces, until ~InvestmentBlock() gives
   * them back to it, with their own weights, to delete them, and serialize()
-  * writes it in place of its components. An inner Block of that class, or
-  * one whose sub-Blocks are not made of such Blocks (the pieces behind a
-  * Function, as the stages of a multi-stage problem, do not count), is not
-  * split, and false is
+  * writes it in place of its components, with those weights besides [see
+  * deserialize()]. An inner Block of that class, or one whose sub-Blocks
+  * are not made of such Blocks (the pieces behind a Function, as the stages
+  * of a multi-stage problem, do not count), is not split, and false is
   * returned, adding nothing; so it is if the file asks so, with a
   * ScenarioDecomposition of zero [see deserialize()].
   *

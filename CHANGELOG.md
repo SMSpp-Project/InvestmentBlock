@@ -112,6 +112,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of its `Objective` it had before taking into it the weights of the path to
   the `InvestmentBlock` [see `split_inner()`]
 
+- `InvestmentBlock::serialize()` of a split inner `Block` whose path has
+  weights other than 1 writes, in the variable `PieceObjectiveWeight` over
+  the dimension `NumPieces` of its group, the weights of its pieces before
+  those of the path were taken in, which `deserialize()` reads in place of
+  the ones written in the pieces: these carry the weights of the path, which
+  `split_inner()` took in a second time on reading the file back; a file
+  whose path has weights 1 is written as before
+
 - `InvestmentFunction::compute( false )` at the same point solves the inner
   `Block` again when a parameter has been given to its `Solver` (an
   accuracy, a cutoff, a time, as a `BundleSolver` does before evaluating a

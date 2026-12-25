@@ -32,7 +32,10 @@
  * Also, an inner AbstractBlock made of two UCBlock is split into two
  * components, and the InvestmentBlockSolution writes the :Solution of the
  * AbstractBlock as the one "InnerSolution" group, as for an inner Block that
- * is not split, which it then writes back.
+ * is not split, which it then writes back. With a :MILPSolver in the
+ * build, the pieces of an inner AbstractBlock whose path weighs other than
+ * 1, written and read again, have the weights and the values they had, as
+ * when the path weighs 1.
  *
  * Then, again if a :MILPSolver is in the build, the linearization computed
  * by the InvestmentFunction is compared with the finite differences of its
@@ -2125,6 +2128,76 @@ static void test_split_solution( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// an inner AbstractBlock of the weight w0 made of two UCBlock of
+/// thermal_bus() of the weights w1 and w2 is split into two components of
+/// the weights w0 w1 and w0 w2, hence of the values 2200 w0 w1 and
+/// 2200 w0 w2 at 1 copy; written by serialize() and read again, and so a
+/// second time, they are still so, the weights of the UCBlock besides them
+/// only when the path weighs other than 1
+
+static void test_split_weights( double w0 , double w1 , double w2 )
+{
+ const std::string what = "split with the weights " + std::to_string( w0 ) +
+  ", " + std::to_string( w1 ) + " and " + std::to_string( w2 ) + ": ";
+ netCDF::NcGroup inner;
+ auto g = investment( 0 , 0 , 100 , 0 , inner );
+ inner.putAtt( "type" , "AbstractBlock" );
+ if( w0 != 1 )
+  inner.putAtt( "ObjectiveWeight" , netCDF::NcDouble() , w0 );
+ inner.addDim( "NumberInnerBlock" , 2 );
+ const double w[] = { w1 , w2 };
+ for( int i = 0 ; i < 2 ; ++i ) {
+  auto u = inner.addGroup( "Block_" + std::to_string( i ) );
+  u.putAtt( "type" , "UCBlock" );
+  if( w[ i ] != 1 )
+   u.putAtt( "ObjectiveWeight" , netCDF::NcDouble() , w[ i ] );
+  thermal_uc( u , 0 );
+  }
+
+ const std::unique_ptr< Configuration > cfg(
+				     Configuration::deserialize( "IFCfg.txt" ) );
+ const auto cc = dynamic_cast< const ComputeConfig * >( cfg.get() );
+ if( ! cc )
+  throw( std::invalid_argument( "cannot read IFCfg.txt" ) );
+
+ for( int round = 0 ; round < 3 ; ++round ) {
+  const auto where = what + ( round ? "written and read " +
+			      std::to_string( round ) + " times, " : "" );
+  auto ib = dynamic_cast< InvestmentBlock * >( Block::new_Block( g ) );
+  const auto n = ib ? ib->get_investment_functions().size() : 0;
+  check( n == 2 , where + std::to_string( n ) + " components instead of 2" );
+  if( n != 2 ) {
+   delete ib;
+   return;
+   }
+  ib->generate_abstract_variables();
+  for( Index l = 0 ; l < 2 ; ++l ) {
+   const auto f = ib->get_investment_functions()[ l ];
+   const auto wl = f->get_nested_Block( 0 )->get_objective_weight();
+   check( close( wl , w0 * w[ l ] ) , where + "the piece " +
+	  std::to_string( l ) + " weighs " + std::to_string( wl ) +
+	  " instead of " + std::to_string( w0 * w[ l ] ) );
+   f->set_ComputeConfig( cc );
+   double d;
+   const auto v = value( f , 1 , d );
+   check( close( v , 2200 * w0 * w[ l ] ) , where + "the value of the "
+	  "piece " + std::to_string( l ) + " is " + std::to_string( v ) +
+	  " instead of " + std::to_string( 2200 * w0 * w[ l ] ) );
+   }
+
+  g = new_group( "InvestmentBlock" );
+  ib->serialize( g );
+  delete ib;
+  const bool folded = ( w0 != 1 );
+  const auto c0 = g.getGroup( "Component_0" );
+  check( ( ! c0.isNull() ) &&
+	 ( c0.getVar( "PieceObjectiveWeight" ).isNull() != folded ) ,
+	 where + "the weights of the pieces are " +
+	   ( folded ? "not " : "" ) + "written besides them" );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -2160,6 +2233,8 @@ int main( void )
   test_modifications();
   test_phase_one();
   test_global_pool();
+  test_split_weights( 0.5 , 2 , 3 );
+  test_split_weights( 1 , 1 , 1 );
    #else
     std::cout << "no :MILPSolver in the build: the linearizations are not "
               << "checked" << std::endl;
