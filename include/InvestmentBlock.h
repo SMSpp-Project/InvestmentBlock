@@ -839,10 +839,11 @@ protected:
   * the pieces is seen only once they are: a split inner Block whose pieces
   * something ties is refused then [see check_parked()]. The inner Block is
   * kept, believing it still has its pieces, until ~InvestmentBlock() gives
-  * them back to it to delete them, and serialize() writes it in place of its
-  * components. An inner Block of that class, or one whose sub-Blocks are
-  * not made of such Blocks (the pieces behind a Function, as the stages of
-  * a multi-stage problem, do not count), is not split, and false is
+  * them back to it, with their own weights, to delete them, and serialize()
+  * writes it in place of its components. An inner Block of that class, or
+  * one whose sub-Blocks are not made of such Blocks (the pieces behind a
+  * Function, as the stages of a multi-stage problem, do not count), is not
+  * split, and false is
   * returned, adding nothing; so it is if the file asks so, with a
   * ScenarioDecomposition of zero [see deserialize()].
   *
@@ -892,6 +893,8 @@ protected:
   Index k;                         ///< its group [see split_inner()]
   std::vector< Block * > pieces;   ///< its pieces, one per component
   std::vector< Block * > fathers;  ///< the father of each piece, to go back to
+  std::vector< double > weights;   ///< the weight of the Objective of each
+                                   ///< piece, to go back to with its father
   bool checked = false;            ///< whether check_parked() found it free
   };
 

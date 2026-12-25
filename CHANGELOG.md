@@ -108,6 +108,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a piece of a split inner `Block` goes back to its father with the weight
+  of its `Objective` it had before taking into it the weights of the path to
+  the `InvestmentBlock` [see `split_inner()`]
+
 - `InvestmentFunction::compute( false )` at the same point solves the inner
   `Block` again when a parameter has been given to its `Solver` (an
   accuracy, a cutoff, a time, as a `BundleSolver` does before evaluating a

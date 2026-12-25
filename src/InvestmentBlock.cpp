@@ -336,12 +336,15 @@ bool InvestmentBlock::split_inner( const netCDF::NcGroup & grp , Index k )
  // the root deletes them with itself
  const Index first = get_number_nested_Blocks();
  std::vector< Block * > fathers( pieces.size() , nullptr );
+ std::vector< double > weights( pieces.size() , 1 );
  try {
   for( Index l = 0 ; l < pieces.size() ; ++l ) {
    fathers[ l ] = pieces[ l ]->get_f_Block();
+   weights[ l ] = pieces[ l ]->get_objective_weight();
    // the piece leaves the Blocks above it, so it takes their weights: the
    // weights of the Objective from it up to this InvestmentBlock [see
-   // Block::get_objective_weight()], which its component applies
+   // Block::get_objective_weight()], which its component applies; it gives
+   // them back with its father
    const auto w_l = pieces[ l ]->get_objective_weight( this );
    pieces[ l ]->set_objective_weight( w_l , eNoMod );
    auto f_l = std::make_unique< InvestmentFunction >();
@@ -357,13 +360,15 @@ bool InvestmentBlock::split_inner( const netCDF::NcGroup & grp , Index k )
   for( Index c = first ; c < get_number_nested_Blocks() ; ++c )
    component_function( this , c )->set_inner_block( nullptr , false );
   for( Index l = 0 ; l < pieces.size() ; ++l )
-   if( fathers[ l ] )
+   if( fathers[ l ] ) {
     pieces[ l ]->set_f_Block( fathers[ l ] );
+    pieces[ l ]->set_objective_weight( weights[ l ] , eNoMod );
+    }
   throw;
   }
 
- v_parked.push_back( { root.release() , first , k ,
-                       std::move( pieces ) , std::move( fathers ) } );
+ v_parked.push_back( { root.release() , first , k , std::move( pieces ) ,
+                       std::move( fathers ) , std::move( weights ) } );
  return( true );
 
  }  // end( InvestmentBlock::split_inner )
@@ -562,6 +567,7 @@ InvestmentBlock::~InvestmentBlock()
    component_function( this , parked.first + l )->set_inner_block( nullptr ,
                                                                    false );
    parked.pieces[ l ]->set_f_Block( parked.fathers[ l ] );
+   parked.pieces[ l ]->set_objective_weight( parked.weights[ l ] , eNoMod );
    }
   delete parked.root;
   }
