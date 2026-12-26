@@ -804,6 +804,34 @@ static void test_same_inner_block( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// set_inner_block( nullptr , false ) detaches the inner Block, which is
+/// given back with no father, and leaves the InvestmentFunction with no
+/// sub-Block; another inner Block given with false detaches the old one in
+/// the same way
+
+static void test_detach_inner_block( void )
+{
+ for( const bool other : { false , true } ) {
+  const std::string what = std::string( "set_inner_block( " ) +
+                           ( other ? "another" : "nullptr" ) + " , false )";
+  auto in1 = new AbstractBlock();
+  auto in2 = other ? new AbstractBlock() : nullptr;
+  InvestmentFunction f( in1 );
+  f.set_inner_block( in2 , false );
+  check( f.get_number_nested_Blocks() == ( other ? 1 : 0 ) , what +
+         " leaves " + std::to_string( f.get_number_nested_Blocks() ) +
+         " sub-Block" );
+  if( other )
+   check( ( f.get_nested_Block( 0 ) == in2 ) &&
+          ( in2->get_f_Block() == & f ) , what + " does not take the new "
+          "inner Block" );
+  check( ! in1->get_f_Block() , what + " leaves the father of the old "
+         "inner Block" );
+  delete in1;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the curvature declared by an InvestmentFunction with an inner Block
 
 static void test_curvature( void )
@@ -2221,6 +2249,7 @@ int main( void )
  try {
   test_curvature_empty();
   test_same_inner_block();
+  test_detach_inner_block();
   #ifdef HAVE_UCBLOCK
    test_design_mode_refused();
    test_split_solution();

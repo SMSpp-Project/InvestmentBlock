@@ -789,8 +789,13 @@ class InvestmentFunction : public C05Function , public Block {
   * @param destroy_previous_block indicates whether the previous inner Block
   *        must be destroyed. The default value of this parameter is \c true,
   *        which means that the previous inner Block (if any) is destroyed and
-  *        its allocated memory is released. The inner Block given again is
-  *        never destroyed: the method then does nothing. */
+  *        its allocated memory is released; otherwise, it is given back
+  *        with nullptr as its father. The inner Block given again is
+  *        never destroyed: the method then does nothing.
+  *
+  * If \p block == nullptr, the previous inner Block (if any) is detached and
+  * the InvestmentFunction is left with no inner Block, i.e., with no
+  * sub-Block at all. */
 
  void set_inner_block( Block * block , bool destroy_previous_block = true )
  {
@@ -801,15 +806,23 @@ class InvestmentFunction : public C05Function , public Block {
   // remove the Solver that this InvestmentFunction has registered there
   unconfigure_inner_Block_Solver();
 
-  if( destroy_previous_block )
-   for( auto block : v_Block )
-    delete block;
+  // the outgoing inner Blocks are deleted, or else given back with no
+  // father
+  for( auto old : v_Block )
+   if( destroy_previous_block )
+    delete old;
+   else
+    if( old && ( old->get_f_Block() == this ) )
+     old->set_f_Block( nullptr );
 
   v_Block.clear();
-  v_Block.push_back( block );
 
-  if( block )
+  // detaching the inner Block, which is what a nullptr means here, leaves
+  // the sub-Block vector empty, as in BendersBFunction
+  if( block ) {
+   v_Block.push_back( block );
    block->set_f_Block( this );
+   }
 
   send_nuclear_modification();
   set_pieces();

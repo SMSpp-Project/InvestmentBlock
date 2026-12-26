@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `InvestmentFunction`, with its inner `Solver`, lends the identity, and gives
   it back, by `Solver::LentId` rather than by a guard of its own
 
+- `InvestmentFunction::set_inner_block( nullptr )` leaves no sub-`Block`,
+  as `BendersBFunction` does, rather than a `nullptr` one that `set_id()`
+  and whoever walks the `Block` tree dereference, and the old inner `Block`
+  it does not delete is given back with `nullptr` as its father (unit test)
+
 - the parameters of `InvestmentFunction` for the `Solver` of its inner
   `Block` are kept in a differential `ComputeConfig` that `compute()` gives
   to the `Solver`, whole to a new one and only what has changed to the same
