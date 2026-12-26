@@ -1931,16 +1931,10 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
                            "CDASolver: the ComputeConfig of the "
                            "InvestmentFunction gives it one" ) );
 
- void * solver_id = solver->id();
- solver->set_id( f_id );
-
  // the Solver gets its identity back on every way out of here, a throw
- // included; the set_id() below gives it back before the events at the end
- struct GiveBack {
-  Solver * solver;
-  void * id;
-  ~GiveBack() { solver->set_id( id ); }
-  } give_back{ solver , solver_id };
+ // included; the give_back() below gives it back before the events at the
+ // end
+ Solver::LentId lent( solver , f_id );
 
  // the Modification of the inner Block are ignored until the linearization
  // is read, and the flag is put back on every way out, errors included
@@ -2136,7 +2130,7 @@ int InvestmentFunction::compute_pieces( bool changedvars ) {
  f_value += linear_term;
  f_bound += linear_term;
 
- solver->set_id( solver_id );
+ lent.give_back();
 
  // w * F: scale the diagonal value and linearization by the component weight
  scale_diagonal_by_weight();

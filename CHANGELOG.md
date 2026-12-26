@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `InvestmentFunction`, with its inner `Solver`, lends the identity, and gives
+  it back, by `Solver::LentId` rather than by a guard of its own
+
 - the parameters of `InvestmentFunction` for the `Solver` of its inner
   `Block` are kept in a differential `ComputeConfig` that `compute()` gives
   to the `Solver`, whole to a new one and only what has changed to the same
