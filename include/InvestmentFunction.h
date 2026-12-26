@@ -2936,9 +2936,11 @@ class InvestmentFunction : public C05Function , public Block {
   * subgradient has TWO entries: ( +c+ , -c+ ) for d > 0 and ( -c- , +c- )
   * for d < 0, on (asset variable, baseline variable) respectively; without
   * the mirrored entry the cut would look valid without being a subgradient.
-  * At the kink d == 0 the else branch yields ( -c- , +c- ), inside the
+  * At the kink d == 0 the first branch yields ( +c+ , -c+ ), inside the
   * subdifferential [ -c- , c+ ], which is not empty when c+ + c- >= 0, the
-  * condition for the cost to be convex [see is_convex()]. */
+  * condition for the cost to be convex [see is_convex()]: of the cuts there,
+  * it is the tightest over the sizes not below the baseline, the only ones
+  * there are when the baseline is the lower bound of the size. */
 
  void add_linear_term( double & value ,
                        std::vector< double > & linearization ) const
@@ -2953,8 +2955,8 @@ class InvestmentFunction : public C05Function , public Block {
     get_var_value( v_asset_baseline_var_index[ i ] ) :
     get_installed_quantity( i );
 
-   if( x > baseline ) {
-    // an investment is being made in asset i
+   if( x >= baseline ) {
+    // an investment is being made in asset i (d == 0 falls here)
     const auto cost = get_cost( i );
     value += cost * ( x - baseline );
     linearization[ var_index ] += cost;
@@ -2962,7 +2964,7 @@ class InvestmentFunction : public C05Function , public Block {
      linearization[ v_asset_baseline_var_index[ i ] ] -= cost;
     }
    else {
-    // a disinvestment is being made in asset i (d == 0 falls here)
+    // a disinvestment is being made in asset i
     const auto disinvestment_cost = get_disinvestment_cost( i );
     value += disinvestment_cost * ( baseline - x );
     linearization[ var_index ] -= disinvestment_cost;

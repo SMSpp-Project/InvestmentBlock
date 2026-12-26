@@ -874,8 +874,8 @@ static void test_scaled_reactive( void )
 /// Block and its solution says nothing, while the coefficient has to be
 /// what a copy gives at the dual values, - 400 (a copy saves 40 on each of
 /// its 10 units of power), plus the derivative of the cost of the
-/// investment, which at the kink 0 is minus the cost of disinvesting, 0;
-/// the cutting plane method from 0 has to reach the optimum 1000 at 5
+/// investment, which at the kink 0 is the cost of investing, 100; the
+/// cutting plane method from 0 has to reach the optimum 1000 at 5
 
 static void test_scaled_zero_copies( void )
 {
@@ -885,8 +885,8 @@ static void test_scaled_zero_copies( void )
  const auto v = value( f , 0 , g );
  check( close( v , 2500 ) , "no copies: value " + std::to_string( v ) +
 	" instead of 2500" );
- check( close( g , -400 ) , "no copies: linearization " +
-	std::to_string( g ) + " instead of -400" );
+ check( close( g , -300 ) , "no copies: linearization " + std::to_string( g ) +
+			    " instead of -300" );
  double x;
  const auto best = cutting_plane( f , 0 , 10 , x );
  check( close( best , 1000 ) && close( x , 5 ) , "no copies: the cutting "
@@ -898,8 +898,9 @@ static void test_scaled_zero_copies( void )
 /*--------------------------------------------------------------------------*/
 /// the linearization with respect to the scale of a ConversionUnitBlock,
 /// whose two generators are on two nodes: at one copy against the finite
-/// differences, at no copy the value of a copy solved alone, - 550, and the
-/// cutting plane method from 0 has to reach the optimum 1000 at 5
+/// differences, at no copy the value of a copy solved alone, - 550, plus the
+/// cost of investing, 100, and the cutting plane method from 0 has to reach
+/// the optimum 1000 at 5
 
 static void test_scaled_conversion( void )
 {
@@ -911,8 +912,8 @@ static void test_scaled_conversion( void )
  const auto v = value( f , 0 , g );
  check( close( v , 3250 ) , "conversion, no copies: value " +
 	std::to_string( v ) + " instead of 3250" );
- check( close( g , -550 ) , "conversion, no copies: linearization " +
-	std::to_string( g ) + " instead of -550" );
+ check( close( g , -450 ) , "conversion, no copies: linearization " +
+			    std::to_string( g ) + " instead of -450" );
  double x;
  const auto best = cutting_plane( f , 0 , 10 , x );
  check( close( best , 1000 ) && close( x , 5 ) , "conversion: the cutting "

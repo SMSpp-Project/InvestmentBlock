@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- at a size equal to its baseline the linearization of `InvestmentFunction`
+  takes the cost of investing, which gives the tighter cut (unit test)
+
 - `InvestmentFunction`, with its inner `Solver`, lends the identity, and gives
   it back, by `Solver::LentId` rather than by a guard of its own
 
