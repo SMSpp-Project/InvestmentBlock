@@ -787,6 +787,23 @@ static void test_curvature_empty( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// set_inner_block() given the inner Block the InvestmentFunction already
+/// has, with destroy_previous_block == true, does not delete it: it used to
+/// delete it and take it in again, and the destructor of the
+/// InvestmentFunction deleted it a second time
+
+static void test_same_inner_block( void )
+{
+ auto in = new AbstractBlock();
+ InvestmentFunction f( in );
+ f.set_inner_block( in , true );
+ check( ( f.get_number_nested_Blocks() == 1 ) &&
+        ( f.get_nested_Block( 0 ) == in ) && ( in->get_f_Block() == & f ) ,
+        "set_inner_block( inner , true ) with the same inner Block does not "
+        "keep it" );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the curvature declared by an InvestmentFunction with an inner Block
 
 static void test_curvature( void )
@@ -2203,6 +2220,7 @@ int main( void )
 {
  try {
   test_curvature_empty();
+  test_same_inner_block();
   #ifdef HAVE_UCBLOCK
    test_design_mode_refused();
    test_split_solution();

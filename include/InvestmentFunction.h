@@ -789,13 +789,13 @@ class InvestmentFunction : public C05Function , public Block {
   * @param destroy_previous_block indicates whether the previous inner Block
   *        must be destroyed. The default value of this parameter is \c true,
   *        which means that the previous inner Block (if any) is destroyed and
-  *        its allocated memory is released. */
+  *        its allocated memory is released. The inner Block given again is
+  *        never destroyed: the method then does nothing. */
 
  void set_inner_block( Block * block , bool destroy_previous_block = true )
  {
-  if( ( v_Block.size() == 1 ) && ( block == v_Block.front() ) &&
-      ( ! destroy_previous_block ) )
-   return; // the given Block is already here; silently return
+  if( ( v_Block.size() == 1 ) && ( block == v_Block.front() ) )
+   return;  // the given Block is already here, and it is not deleted
 
   // un-do the BlockSolverConfig-uration of the outgoing inner Blocks, i.e.,
   // remove the Solver that this InvestmentFunction has registered there

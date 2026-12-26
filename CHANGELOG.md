@@ -111,6 +111,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `InvestmentFunction::set_inner_block()` given the inner `Block` it
+  already has never deletes it: with `destroy_previous_block == true` it
+  deleted it and took it in again, using it after its deletion (unit test)
+
 - a piece of a split inner `Block` goes back to its father with the weight
   of its `Objective` it had before taking into it the weights of the path to
   the `InvestmentBlock` [see `split_inner()`]
