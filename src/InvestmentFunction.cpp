@@ -2178,13 +2178,18 @@ void InvestmentFunction::read_farkas_linearization( CDASolver * solver ) {
   * a :MILPSolver hands over there is the violation of the aggregated
   * constraint at the point its algorithm stopped at, while what the cut
   * needs is the value of the certificate, each bound taken on the side its
-  * multiplier points at. */
+  * multiplier points at. A :MILPSolver writes them all: the sum is NaN when
+  * the inner Block is solved by pieces and the Solver of some has no duals to
+  * write, and then whoever has put them together, as a LagrangianDualSolver,
+  * is the only one that can have the value of the certificate. */
 
  reset_linearization();
  try {
   for( Index i = 0 ; i < get_number_investment_sub_blocks() ; ++i )
    update_linearization( i , true );
-  const auto farkas = compute_farkas_value();
+  auto farkas = compute_farkas_value();
+  if( std::isnan( farkas ) && solver->has_dual_direction_value() )
+   farkas = solver->get_dual_direction_value();
 
   /* A certificate is a certificate only if it is positive here: the inner
    * Block is proved infeasible at this point by F( x ) > 0, and F( x ) <= 0

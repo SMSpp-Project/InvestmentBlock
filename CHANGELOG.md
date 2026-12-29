@@ -119,6 +119,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the feasibility cut takes the value of the certificate from the `Solver`
+  when a component of the inner `Block` has no duals
+
 - a replicated unit gives a feasibility cut, and `AssetFeasibilityCut` is 1
   by default for every asset
 
