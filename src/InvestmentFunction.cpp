@@ -238,9 +238,7 @@ void InvestmentFunction::deserialize( const netCDF::NcGroup & group ,
   v_asset_setter_name.clear();
   v_asset_linearization_name.clear();
   }
- if( f_derived_cuts )
-  v_asset_feasibility_cut.clear();
- f_derived_names = f_derived_cuts = false;
+ f_derived_names = false;
 
  if( num_assets ) {
 
@@ -1762,7 +1760,7 @@ void InvestmentFunction::serialize( netCDF::NcGroup & group ,
                v_asset_linearization_name );
   }
 
- if( ( ! v_asset_feasibility_cut.empty() ) && ( ! f_derived_cuts ) )
+ if( ! v_asset_feasibility_cut.empty() )
   ::serialize( group , "AssetFeasibilityCut" , netCDF::NcUint() , NumAssets ,
                v_asset_feasibility_cut );
 
@@ -2728,9 +2726,7 @@ void InvestmentFunction::set_asset_names( void ) {
  if( f_derived_names ) {
   v_asset_setter_name.clear();
   v_asset_linearization_name.clear();
-  if( f_derived_cuts )
-   v_asset_feasibility_cut.clear();
-  f_derived_names = f_derived_cuts = false;
+  f_derived_names = false;
   }
 
  const auto num_assets = v_asset_indices.size();
@@ -2750,9 +2746,6 @@ void InvestmentFunction::set_asset_names( void ) {
 
  v_asset_setter_name.resize( num_assets );
  v_asset_linearization_name.resize( num_assets );
- f_derived_cuts = v_asset_feasibility_cut.empty();
- if( f_derived_cuts )
-  v_asset_feasibility_cut.assign( num_assets , 1 );
 
  for( Index i = 0 ; i < num_assets ; ++i ) {
 
@@ -2776,8 +2769,6 @@ void InvestmentFunction::set_asset_names( void ) {
   else {
    v_asset_setter_name[ i ] = "UCBlock::replicate";
    v_asset_linearization_name[ i ] = "UCBlock::get_replicate_linearization";
-   if( f_derived_cuts )
-    v_asset_feasibility_cut[ i ] = 0;
    }
   }
 
@@ -2897,17 +2888,14 @@ void InvestmentFunction::add_asset_linearization
   * UnitBlock::replicate()], hence it
   * multiplies the COLUMNS of that unit: a certificate then holds only over
   * the scales on which it stays dual feasible, and that interval ends at the
-  * current scale. On a replicated intermittent unit the one column the ray
-  * charges carries - 1 / scale against the linking constraint and 1 against
-  * its own bound, so the sharpest cut the certificate supports is
-  * x >= x_bar and it cuts nothing away. There is therefore nothing to read
-  * here, rather than something hard to read: an investment that can make
-  * the inner Block infeasible has to be represented by a kappa.
+  * current scale. What holds at any scale is the part of the certificate
+  * on the rows above the unit, with the least that one copy can make of it
+  * in place of the columns: the coefficient is that minimum, which another
+  * getter gives [see resolve_asset_methods()].
   *
   * Which getter gives a cut is not known here, what it reads being unknown:
   * the instance says it [see "AssetFeasibilityCut" in serialize()], and
-  * when it does not, the assets that it says to be replicated give none,
-  * and the resized ones give one. */
+  * when it does not, every asset gives one. */
 
  std::vector< double > answer;
  std::vector< double > second_answer;
@@ -2932,8 +2920,10 @@ void InvestmentFunction::add_asset_linearization
                 group.ordered );
    }
   else
-   std::invoke( *group.linearization , piece , Block::MF_dbl_msp( answer ) ,
-                group.indices , group.ordered );
+   std::invoke(
+     direction ? *group.direction_linearization : *group.linearization ,
+     piece ,
+     Block::MF_dbl_msp( answer ) , group.indices , group.ordered );
 
   // a NaN is made of a dual value that the Solver of the inner Block has
   // not written [see forget_inner_duals()]: the coefficient would be made
@@ -3098,13 +3088,22 @@ void InvestmentFunction::resolve_asset_methods( void ) {
 
  v_asset_groups.clear();
 
+ // on an unbounded dual direction the copies of a unit are read by a getter
+ // of their own, without which they give no feasibility cut
+ const auto copies_cut =
+   Block::get_query_fs< Block::MF_dbl_msp , Block::c_Subset & , bool >(
+     "UCBlock::get_replicate_feasibility_cut" );
+
  for( Index i = 0 ; i < num_assets ; ++i ) {
 
   if( v_asset_type[ i ] == eSecondSize )
    continue;  // it goes with its first
 
-  const bool cut = v_asset_feasibility_cut.empty() ||
-                   v_asset_feasibility_cut[ i ];
+  const bool copies = ( v_asset_linearization_name[ i ] ==
+			"UCBlock::get_replicate_linearization" );
+  const bool cut =
+    ( v_asset_feasibility_cut.empty() || v_asset_feasibility_cut[ i ] ) &&
+    ( copies_cut || ( ! copies ) );
   const bool pair = ( second[ i ] != Inf< Index >() );
 
   auto group = std::find_if( v_asset_groups.begin() , v_asset_groups.end() ,
@@ -3168,6 +3167,7 @@ void InvestmentFunction::resolve_asset_methods( void ) {
                        ( g.linearization_name );
     if( ! g.linearization )
      throw_missing( "read" , g.linearization_name , "getter taking a Subset" );
+    g.direction_linearization = copies ? copies_cut : g.linearization;
     }
 
    v_asset_groups.push_back( std::move( g ) );

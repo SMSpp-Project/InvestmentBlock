@@ -212,9 +212,9 @@ namespace SMSpp_di_unipi_it
  * current investment when they enter right-hand sides only (intermittent
  * units and lines, and a battery, also with the binary variables of intake
  * and outtake that its kappa multiplies [see
- * BatteryUnitBlock::get_kappa_linearization()]): for a scale factor, which
- * multiplies the columns of a unit, it may not be, and an instance that
- * does not name the methods declares it for kappa constants only. With the
+ * BatteryUnitBlock::get_kappa_linearization()]): for a number of copies,
+ * which multiplies the columns of a unit, the coefficient is the one that
+ * UCBlock::get_replicate_feasibility_cut() says. With the
  * integrality of the active
  * ColVariable relaxed, minimizing \f$ \mathcal{F} \f$ over its domain is
  * therefore a convex nondifferentiable problem, which a Solver for
@@ -691,7 +691,8 @@ class InvestmentFunction : public C05Function , public Block {
   *    solve the copy as the unit is solved in the inner Block (e.g., its
   *    continuous relaxation, if that is what the inner Block is solved
   *    for). Without it, the derivative with respect to the number of copies
-  *    of a unit with no copies throws.
+  *    of a unit with no copies throws, and the copies give no feasibility
+  *    cut [see UCBlock::get_replicate_feasibility_cut()].
   *
   * If a key that is not any of the above is provided, an exception is
   * thrown. No pointer is kept by the InvestmentFunction, which keeps a clone
@@ -1557,8 +1558,11 @@ class InvestmentFunction : public C05Function , public Block {
   *   inner Block is proved infeasible, reading an unbounded dual direction in
   *   place of the duals; 0 if it does not, and then a point at which the
   *   inner Block is infeasible is reported with no cut. This variable is
-  *   optional. If it is not provided, then it is 1 everywhere, save for the
-  *   units whose names are worked out as replicated, for which it is 0.
+  *   optional. If it is not provided, then it is 1 everywhere. The copies
+  *   of a unit, read by "UCBlock::get_replicate_linearization", multiply
+  *   its columns: their coefficient is read by
+  *   "UCBlock::get_replicate_feasibility_cut" instead, which solves a copy
+  *   of the unit [see "UnitBlockConfig" in set_ComputeConfig()].
   *
   * - The variable "InstalledQuantity", of type netCDF::NcDouble(), which is
   *   either a scalar or indexed over "NumAssets". If it is a scalar, then we
@@ -2178,6 +2182,11 @@ class InvestmentFunction : public C05Function , public Block {
    linearization = nullptr;
   ///< reads the derivative back
 
+  Block::QueryType< Block::MF_dbl_msp , Block::c_Subset & , bool > *
+    direction_linearization = nullptr;
+  ///< reads the coefficient of a feasibility cut back: linearization, save
+  ///< for the copies of a unit
+
   Block::FunctionType< Block::MF_dbl_sp , Block::MF_dbl_sp , Block::Subset && ,
                        bool > * pair_setter = nullptr;
   ///< writes the two sizes of the units of a group of pairs, else nullptr
@@ -2208,9 +2217,6 @@ class InvestmentFunction : public C05Function , public Block {
  bool f_derived_names = false;
  ///< whether the names of the methods of the assets are worked out of their
  ///< classes rather than given [see set_asset_names()]
-
- bool f_derived_cuts = false;
- ///< whether AssetFeasibilityCut is worked out with the names
 
  std::vector< double > v_linearization;
  ///< linearization associated with the most recent call to compute()
@@ -2729,9 +2735,9 @@ class InvestmentFunction : public C05Function , public Block {
   * "UCBlock::get_resize_line_linearization" for a line, and for a unit
   * "UCBlock::resize_unit" and "UCBlock::get_resize_unit_linearization" if
   * its class registers "<class>::resize", "UCBlock::replicate" and
-  * "UCBlock::get_replicate_linearization" otherwise, with no feasibility
-  * cut if the instance does not say; the second size of a unit takes the
-  * names of its first. The class of unit u is that of the u-th sub-Block of
+  * "UCBlock::get_replicate_linearization" otherwise; the second size of a
+  * unit takes the names of its first. The class of unit u is that of the
+  * u-th sub-Block of
   * the first piece, where a UCBlock has its units. Does nothing until both
   * the assets and the inner Block are there, and works the names out again
   * whenever the inner Block changes; serialize() writes only the names the

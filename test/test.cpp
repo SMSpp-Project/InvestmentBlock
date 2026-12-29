@@ -1211,29 +1211,32 @@ static void test_round_trip_components( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// where the inner Block is infeasible, at the size 1 of short_supply(), the
+/// where the inner Block is infeasible, at the size x of short_supply(), the
 /// InvestmentFunction says so, with a cut for a line and a unit that are
-/// resized, which asks for the first size that covers the demand, with no cut
-/// for a unit replicated, whose copies give none, nor for a resized asset with
-/// AssetFeasibilityCut 0
+/// resized and for a unit replicated, which asks for the first size that
+/// covers the demand, with no cut for an asset with AssetFeasibilityCut 0
 
 static void test_feasibility_cut( void )
 {
- for( const auto & [ what , zero , size ] :
-      std::vector< std::tuple< std::string , bool , double > >{
-	{ "line" , false , 5 } ,
-	{ "intermittent" , false , 5 } ,
-	{ "start" , false , 4.8 } ,
-	{ "thermal" , false , 0 } ,
-	{ "line" , true , 0 } } ) {
+ for( const auto & [ what , zero , size , x ] :
+      std::vector< std::tuple< std::string , bool , double , double > >{
+	{ "line" , false , 5 , 1 } ,
+	{ "intermittent" , false , 5 , 1 } ,
+	{ "start" , false , 4.8 , 1 } ,
+	{ "thermal" , false , 5 , 0 } ,
+	{ "thermal" , false , 5 , 0.5 } ,
+	{ "thermal" , false , 5 , 1 } ,
+	{ "thermal" , false , 5 , 2 } ,
+	{ "line" , true , 0 , 1 } } ) {
   const bool cut = size > 0;
   auto g = short_supply( what );
   if( zero )
    put_uint( g , "AssetFeasibilityCut" , g.getDim( "NumAssets" ) , { 0 } );
-  const auto name = what + ( zero ? " with AssetFeasibilityCut 0" : "" );
+  const auto name = what + " at " + std::to_string( x ) +
+		    ( zero ? " with AssetFeasibilityCut 0" : "" );
   InvestmentFunction * f;
   auto ib = load( g , f );
-  static_cast< ColVariable * >( f->get_active_var( 0 ) )->set_value( 1 );
+  static_cast< ColVariable * >( f->get_active_var( 0 ) )->set_value( x );
   const auto status = f->compute( true );
   check( status == Solver::kInfeasible , name + ": compute() returns " +
 	 std::to_string( status ) + " instead of kInfeasible" );
@@ -1820,13 +1823,15 @@ static void test_modifications( void )
 /*--------------------------------------------------------------------------*/
 /// a phase one, here the LinearFunction 3 - x, gives the vertical
 /// linearization 3 - x <= 0 where the inner Block is infeasible and its
-/// Solver gives no cut, as for the replicated thermal unit of
-/// short_supply()
+/// Solver gives no cut, as for the line of short_supply() with
+/// AssetFeasibilityCut 0
 
 static void test_phase_one( void )
 {
  InvestmentFunction * f;
- auto ib = load( short_supply( "thermal" ) , f );
+ auto g = short_supply( "line" );
+ put_uint( g , "AssetFeasibilityCut" , g.getDim( "NumAssets" ) , { 0 } );
+ auto ib = load( g , f );
  auto x = static_cast< ColVariable * >( f->get_active_var( 0 ) );
  LinearFunction f1( LinearFunction::v_coeff_pair( { { x , -1.0 } } ) , 3 );
  f->set_phase_one( & f1 );

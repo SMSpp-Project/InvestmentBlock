@@ -119,6 +119,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a replicated unit gives a feasibility cut, and `AssetFeasibilityCut` is 1
+  by default for every asset
+
+- the value of the certificate of infeasibility takes a Variable in a row
+  above its `Block` with the constraints weight of that `Block`
+
 - `InvestmentFunction::set_inner_block()` given the inner `Block` it
   already has never deletes it: with `destroy_previous_block == true` it
   deleted it and took it in again, using it after its deletion (unit test)
@@ -505,9 +511,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the investment minus its lower bound with the bounds
 
 ### Fixed
-
-- the value of the certificate of infeasibility takes a Variable in a row
-  above its `Block` with the constraints weight of that `Block`
 
 - `InvestmentFunction::compute_new_linearization( false )` no longer gives
   the certificate of infeasibility again as a new vertical linearization:
