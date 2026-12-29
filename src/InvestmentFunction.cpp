@@ -2803,9 +2803,12 @@ Function::FunctionValue InvestmentFunction::compute_farkas_value( void )
  // written nowhere: it is what the Constraint leave of the column, which a
  // dual direction combines to 0
  std::unordered_map< const ColVariable * , double > columns;
- auto add_to_column = [ &columns ]( const ColVariable * var , double term ) {
+ // a row above the Block of a Variable takes it times the constraints
+ // weight of that Block, as the copies of a unit
+ auto add_to_column = [ &columns ]( const ColVariable * var , double term ,
+				    const Block * row ) {
   if( var->is_unitary() || var->is_fixed() )
-   columns[ var ] += term;
+   columns[ var ] += term * var->get_Block()->get_constraints_weight( row );
   };
 
  const auto obj_sign =
@@ -2822,10 +2825,11 @@ Function::FunctionValue InvestmentFunction::compute_farkas_value( void )
   if constexpr( std::is_base_of_v< OneVarConstraint ,
 				   std::decay_t< decltype( c ) > > )
    add_to_column( static_cast< ColVariable * >( c.get_active_var( 0 ) ) ,
-		  dual );
+		  dual ,
+		  c.get_Block() );
   else if( auto lf = dynamic_cast< LinearFunction * >( c.get_function() ) )
    for( const auto & [ var , coeff ] : lf->get_v_var() )
-    add_to_column( var , dual * coeff );
+    add_to_column( var , dual * coeff , c.get_Block() );
 
   const auto lhs = c.get_lhs();
   const auto rhs = c.get_rhs();

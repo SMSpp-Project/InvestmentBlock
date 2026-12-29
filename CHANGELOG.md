@@ -506,6 +506,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the value of the certificate of infeasibility takes a Variable in a row
+  above its `Block` with the constraints weight of that `Block`
+
 - `InvestmentFunction::compute_new_linearization( false )` no longer gives
   the certificate of infeasibility again as a new vertical linearization:
   it is the only one, and `has_linearization( false )` has given it (a
