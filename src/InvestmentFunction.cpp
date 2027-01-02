@@ -1833,15 +1833,25 @@ int InvestmentFunction::compute( bool changedvars ) {
    }
   } forget_estimate{ this };
 
- // First, handle the events that happens at the beginning of compute()
+ // First, handle the events that happens at the beginning of compute(),
+ // which see no value and no linearization, those of the previous one not
+ // being of this compute()
 
- for( auto & event : v_events[ eAtTheBeginning ] ) {
-  auto result = event();
-  switch( result ) {
-   case( ThinComputeInterface::eStopOK ):
-    return( kOK );
-   case( ThinComputeInterface::eStopError ):
-    return( kError );
+ {
+  struct AtBeginning {
+   bool & f;
+   explicit AtBeginning( bool & b ) : f( b ) { f = true; }
+   ~AtBeginning() { f = false; }
+   } at_beginning( f_at_beginning );
+
+  for( auto & event : v_events[ eAtTheBeginning ] ) {
+   auto result = event();
+   switch( result ) {
+    case( ThinComputeInterface::eStopOK ):
+     return( kOK );
+    case( ThinComputeInterface::eStopError ):
+     return( kError );
+   }
   }
  }
 
@@ -2276,6 +2286,9 @@ bool InvestmentFunction::is_concave( void )
 
 bool InvestmentFunction::has_linearization( bool diagonal )
 {
+ if( f_at_beginning )  // none of this compute() yet
+  return( false );
+
  if( diagonal ) {
   f_diagonal_linearization_required = true;
   return( f_has_diagonal_linearization );
@@ -2451,7 +2464,7 @@ InvestmentFunction::get_linearization_constant( Index name ) {
 
 Function::FunctionValue InvestmentFunction::get_value( void )
 {
- if( f_has_value )
+ if( has_value() )
   return( f_value );
 
  return( worst_value() );

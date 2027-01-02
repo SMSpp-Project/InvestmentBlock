@@ -1121,6 +1121,13 @@ class InvestmentFunction : public C05Function , public Block {
  *
  * - eBeforeTermination, called just before compute() terminates;
  *
+ * As the rule of ThinComputeInterface on the events wants [see the comments
+ * to set_event_handler() there], the information on the solution is that of
+ * the current compute(): in eAtTheBeginning there is none yet, hence
+ * get_value(), get_lower_estimate() and get_upper_estimate() give what they
+ * give with no value and has_linearization() is false, while in
+ * eBeforeTermination they give what the compute() has found.
+ *
  * Events have to be set with set_event_handler() for them to be called.
  * @{ */
 
@@ -1687,7 +1694,7 @@ class InvestmentFunction : public C05Function , public Block {
   * one. */
 
  FunctionValue get_lower_estimate( void ) override {
-  return( f_has_value &&
+  return( has_value() &&
 	       ( get_inner_block_objective_sense() == Objective::eMin )
 	     ? f_bound
 	     : get_value() );
@@ -1699,7 +1706,7 @@ class InvestmentFunction : public C05Function , public Block {
   * Block and the two senses of its Objective exchanged. */
 
  FunctionValue get_upper_estimate( void ) override {
-  return( f_has_value &&
+  return( has_value() &&
 	       ( get_inner_block_objective_sense() == Objective::eMax )
 	     ? f_bound
 	     : get_value() );
@@ -2072,6 +2079,9 @@ class InvestmentFunction : public C05Function , public Block {
 
  bool f_has_value = false;
  ///< the value of the Function was successfully computed
+
+ bool f_at_beginning = false;
+ ///< the handlers of eAtTheBeginning are running [see has_value()]
 
  bool f_has_diagonal_linearization = false;
  ///< a diagonal linearization is available
@@ -3222,6 +3232,11 @@ class InvestmentFunction : public C05Function , public Block {
   *
   * @return +Inf if the sense of the Objective of the inner Block is
   *         Objective::eMin and -Inf otherwise. */
+
+ /// whether the value is known and of the current compute()
+ [[nodiscard]] bool has_value( void ) const {
+  return( f_has_value && ( ! f_at_beginning ) );
+  }
 
  FunctionValue worst_value( void ) const
  {

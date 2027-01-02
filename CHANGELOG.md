@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- in the handlers of `eAtTheBeginning` of `InvestmentFunction`,
+  `get_value()`, `get_lower_estimate()` and `get_upper_estimate()` give what
+  they give with no value, and `has_linearization()` is false, rather than
+  giving those of the previous `compute()`, as the rule of
+  `ThinComputeInterface` on the events says; elsewhere nothing changes
+
 - at a size equal to its baseline the linearization of `InvestmentFunction`
   takes the cost of investing, which gives the tighter cut (unit test)
 
